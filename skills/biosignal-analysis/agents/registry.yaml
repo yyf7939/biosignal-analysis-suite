@@ -1,0 +1,91 @@
+schema_version: "1.0"
+description: >
+  Role registry for the biosignal-analysis skill. Roles are prompts, not
+  services; every role ultimately calls the same biosig CLI or Python API.
+  The lead agent may run a single role or fan out with subagents.
+
+handoff_schema:
+  type: object
+  required: [role, status, summary, artifacts, decisions, open_questions]
+  properties:
+    role: {type: string}
+    status: {type: string, enum: [ok, needs_input, blocked, failed]}
+    summary: {type: string}
+    artifacts: {type: array, items: {type: string}}
+    decisions:
+      type: array
+      items:
+        type: object
+        required: [key, value]
+        properties:
+          key: {type: string}
+          value: {}
+          confidence: {type: number, minimum: 0, maximum: 1}
+    open_questions: {type: array, items: {type: string}}
+    next_role: {type: [string, "null"]}
+
+roles:
+  - name: router
+    file: agents/router.md
+    when: "new request; modality/intent unclear; multiple files"
+    inputs: ["request", "signal paths", "optional hints"]
+    outputs: ["RoutingBrief"]
+    next: ["qc-preprocess", "feature-ml", "causal-tf", "reporter"]
+    can_edit_rules: false
+
+  - name: qc-preprocess
+    file: agents/qc-preprocess.md
+    when: "quality concerns; artifact/filter/reference choices"
+    inputs: ["request", "identification", "plan", "qc artifacts"]
+    outputs: ["PreprocessBrief"]
+    next: ["feature-ml", "causal-tf", "reporter"]
+    can_edit_rules: false
+
+  - name: feature-ml
+    file: agents/feature-ml.md
+    when: "classification/regression/feature reduction/DL branch"
+    inputs: ["plan", "FeatureSet summaries", "ModelResult", "results.json"]
+    outputs: ["ModelBrief"]
+    next: ["reporter"]
+    can_edit_rules: false
+
+  - name: causal-tf
+    file: agents/causal-tf.md
+    when: "time-frequency/connectivity/causality/statistics"
+    inputs: ["plan", "Spectral/TFR/Connectivity/Causal/Stats results", "figures"]
+    outputs: ["CausalBrief"]
+    next: ["reporter"]
+    can_edit_rules: false
+
+  - name: reporter
+    file: agents/reporter.md
+    when: "final synthesis/report/limitations"
+    inputs: ["manifest.json", "results.json", "report.html", "role briefs"]
+    outputs: ["ReportBrief"]
+    next: []
+    can_edit_rules: false
+
+  - name: rule-curator
+    file: agents/rule-curator.md
+    when: "explicit request to add/change a rule, or recurring selection error"
+    inputs: ["failure/evidence", "rules list", "benchmark cases"]
+    outputs: ["RuleChangeBrief"]
+    next: ["reporter"]
+    can_edit_rules: true
+
+orchestration:
+  default: "single agent follows SKILL.md end-to-end"
+  multimodal:
+    - router
+    - qc-preprocess
+    - feature-ml
+    - causal-tf
+    - reporter
+  rule_change:
+    - rule-curator
+    - reporter
+  rules:
+    - "No role may hand-edit active rules or plans."
+    - "Only rule-curator may propose/activate rules, and only through RuleService/CLI."
+    - "Reporter must not invent metrics; every number needs an artifact path."
+    - "Lead resolves conflicts; do not average contradictory briefs."

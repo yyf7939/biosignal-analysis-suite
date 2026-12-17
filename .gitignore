@@ -1,0 +1,103 @@
+# Runtime output, audit evidence, and scratch data
+runs/
+verification/results/
+verification/.tmp/
+.tmp-tests/
+.tmp-*/
+*.tmp
+*.log
+
+# Python and test caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environments and packaging output
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Model and archive artifacts
+models/
+*.joblib
+*.pkl
+*.pickle
+*.pt
+*.pth
+*.onnx
+*.h5
+*.hdf5
+*.keras
+*.ckpt
+*.safetensors
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+
+# Secrets and local-only configuration
+.env
+.env.*
+!.env.example
+secrets/
+private/
+*.local
+*.private
+*.secret
+*.key
+*.pem
+*.p12
+*.pfx
+.netrc
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.code-workspace
+.DS_Store
+Thumbs.db
+~$*
+
+# Raw subject data / recordings are deny-by-default.  Reviewed public
+# fixtures are explicitly re-included below; see
+# tests/fixtures/eeg/ATTRIBUTION.md and docs/09-provenance-and-release.md.
+*.edf
+*.bdf
+*.dat
+*.atr
+*.arff
+*.xlsx
+*.xls
+*.xlsm
+*.npz
+*.npy
+*.mat
+*.set
+*.fif
+*.cnt
+*.eeg
+*.vhdr
+*.vmrk
+
+# Reviewed, public, de-identified EEGMMIDB format fixtures (ODC-By 1.0).
+!tests/fixtures/eeg/**/*.edf
+!tests/fixtures/eeg/**/*.bdf
+
+# Generated demo data is reproducible with `biosig demo --regenerate`.
+/examples/data/
+
+# Common raw-data directories outside this repository's generated demo.
+/data/
+/raw/
+/raw_data/
+/subject_data/

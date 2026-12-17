@@ -1,0 +1,17 @@
+# Verification outputs and scratch data are deliberately not versioned.
+results/
+results*/
+.tmp/
+__pycache__/
+*.py[cod]
+
+# Never place raw subject data or large recordings in this directory.
+*.edf
+*.bdf
+*.dat
+*.atr
+*.arff
+*.xlsx
+*.npz
+*.npy
+*.zip

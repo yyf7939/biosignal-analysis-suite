@@ -1,0 +1,205 @@
+{
+  "proposal_id": "prop_3b524d5e99f3",
+  "rule": {
+    "rule_id": "R-EEG-MI-SVM-001",
+    "version": "1",
+    "title": "高密度 EEG 运动想象优先 RBF-SVM",
+    "description": "当运动想象数据达到 32 通道且采样率不低于 200 Hz 时，使用 RBF-SVM 代替逻辑回归，以利用更高维的空间信息。",
+    "status": "draft",
+    "scope": {
+      "modalities": [
+        "EEG"
+      ],
+      "intents": [
+        "eeg.motor_imagery"
+      ],
+      "stages": [
+        "ml"
+      ],
+      "dataset_tags": []
+    },
+    "when": {
+      "modality": "EEG",
+      "intent": "eeg.motor_imagery",
+      "n_channels_gte": 32,
+      "sfreq_gte": 200
+    },
+    "then": [
+      {
+        "effect": "set_param",
+        "capability": "ml.train_eval",
+        "params": {
+          "model": "svm",
+          "cv": 5
+        }
+      }
+    ],
+    "priority": 65,
+    "evidence_level": "B",
+    "evidence": {
+      "source": "内部基准：32 通道运动想象上 RBF-SVM 的平衡准确率高于逻辑回归 3.1 个百分点",
+      "metric": "balanced_accuracy +0.031",
+      "sample_size": 24
+    },
+    "provenance": {
+      "author": "rule-curator",
+      "source": "benchmark-2026-12",
+      "proposed_by": "rule-curator",
+      "proposed_at": "2026-12-14T14:07:25+00:00"
+    },
+    "supersedes": null,
+    "effective_from": null,
+    "expires_at": null,
+    "risk": "medium",
+    "checksum": "sha256:a1d15b3cfc13510866ec40e0e73a6891e5f2969ac7f3e14dcb0e3b9546693b94",
+    "created_at": "2026-12-14T00:00:00+00:00"
+  },
+  "proposed_by": "rule-curator",
+  "rationale": "32通道运动想象基准显示RBF-SVM优于逻辑回归",
+  "evidence": {},
+  "status": "active",
+  "evaluation": {
+    "cases": 6,
+    "routing_accuracy": 1.0,
+    "baseline_accuracy": 0.8333,
+    "unexpected_effects": 0,
+    "safety_violations": 0,
+    "passed": true,
+    "details": [
+      {
+        "case_id": "eeg_mi_line_noise",
+        "expected": [
+          {
+            "effect": "require_step",
+            "capability": "filter.notch"
+          },
+          {
+            "effect": "set_param",
+            "target": "ml.train_eval",
+            "params": {
+              "model": "logreg"
+            }
+          },
+          {
+            "effect": "require_step",
+            "capability": "qc.signal_quality"
+          }
+        ],
+        "hit": true,
+        "baseline_hit": true,
+        "new_effects": [],
+        "conflicts": []
+      },
+      {
+        "case_id": "eeg_low_channel_count",
+        "expected": [
+          {
+            "effect": "avoid_capability",
+            "capability": "artifact.ica"
+          },
+          {
+            "effect": "prefer_capability",
+            "capability": "artifact.regression",
+            "stage": "artifact"
+          }
+        ],
+        "hit": true,
+        "baseline_hit": true,
+        "new_effects": [],
+        "conflicts": []
+      },
+      {
+        "case_id": "emg_fatigue",
+        "expected": [
+          {
+            "effect": "require_step",
+            "capability": "feature.emg_fatigue"
+          },
+          {
+            "effect": "set_param",
+            "target": "feature.emg_fatigue",
+            "params": {
+              "window_s": 1.0
+            }
+          }
+        ],
+        "hit": true,
+        "baseline_hit": true,
+        "new_effects": [],
+        "conflicts": []
+      },
+      {
+        "case_id": "ecg_hrv",
+        "expected": [
+          {
+            "effect": "require_step",
+            "capability": "feature.hrv"
+          },
+          {
+            "effect": "note",
+            "text": "ECG 结果为研究/工程指标，不构成临床诊断"
+          }
+        ],
+        "hit": true,
+        "baseline_hit": true,
+        "new_effects": [],
+        "conflicts": []
+      },
+      {
+        "case_id": "eeg_causal_route",
+        "expected": [
+          {
+            "effect": "route_hint",
+            "intent": "eeg.causal"
+          },
+          {
+            "effect": "set_param",
+            "target": "causal.granger",
+            "params": {
+              "maxlag": 5
+            }
+          }
+        ],
+        "hit": true,
+        "baseline_hit": true,
+        "new_effects": [],
+        "conflicts": []
+      },
+      {
+        "case_id": "eeg_mi_high_channel_candidate",
+        "expected": [
+          {
+            "effect": "set_param",
+            "target": "ml.train_eval",
+            "params": {
+              "model": "svm"
+            }
+          }
+        ],
+        "hit": true,
+        "baseline_hit": false,
+        "new_effects": [
+          {
+            "effect": "set_param",
+            "target": "ml.train_eval",
+            "params": {
+              "model": "svm"
+            }
+          }
+        ],
+        "conflicts": []
+      }
+    ],
+    "evaluated_at": "2026-12-14T14:07:46+00:00",
+    "activated_version": "2026.12.14.2"
+  },
+  "approvals": [
+    {
+      "approver": "reviewer-a",
+      "at": "2026-12-14T14:07:50+00:00",
+      "note": "benchmark passed"
+    }
+  ],
+  "created_at": "2026-12-14T14:07:25+00:00",
+  "updated_at": "2026-12-14T14:07:51+00:00"
+}

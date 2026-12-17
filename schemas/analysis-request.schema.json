@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://biosig.local/schemas/analysis-request.schema.json",
+  "title": "AnalysisRequest",
+  "type": "object",
+  "required": ["request_id", "goal", "signals"],
+  "properties": {
+    "request_id": {"type": "string", "minLength": 1},
+    "goal": {"type": "string", "minLength": 1},
+    "signals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["signal_id", "path"],
+        "properties": {
+          "signal_id": {"type": "string", "minLength": 1},
+          "path": {"type": "string", "minLength": 1},
+          "modality_hint": {
+            "type": ["string", "null"],
+            "enum": ["EEG", "EMG", "ECG", "UNKNOWN", null]
+          },
+          "ch_names": {"type": ["array", "null"], "items": {"type": "string"}},
+          "sfreq": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "units": {
+            "type": ["string", "null"],
+            "enum": ["uV", "mV", "V", null]
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["onset"],
+              "properties": {
+                "onset": {"type": "number", "minimum": 0},
+                "label": {"type": "string"},
+                "duration": {"type": "number", "minimum": 0},
+                "value": {"type": ["number", "null"]},
+                "metadata": {"type": "object"}
+              }
+            }
+          },
+          "metadata": {"type": "object"}
+        },
+        "additionalProperties": false
+      }
+    },
+    "intent_hints": {"type": "array", "items": {"type": "string"}},
+    "constraints": {
+      "type": "object",
+      "properties": {
+        "abort_on_ambiguous": {"type": "boolean", "default": false},
+        "max_runtime_s": {"type": "number", "minimum": 1},
+        "allow_auto_activation": {"type": "boolean", "default": false}
+      },
+      "additionalProperties": true
+    },
+    "outputs": {"type": "array", "items": {"type": "string"}},
+    "locale": {"type": "string"},
+    "seed": {"type": "integer", "minimum": 0},
+    "user_role": {"type": "string"},
+    "allow_rule_auto_activation": {"type": "boolean", "default": false},
+    "metadata": {"type": "object"}
+  },
+  "additionalProperties": false
+}

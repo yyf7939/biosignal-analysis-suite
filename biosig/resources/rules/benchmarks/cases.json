@@ -1,0 +1,132 @@
+{
+  "schema_version": "1.0",
+  "description": "Rule-level regression cases. Each case describes a selection context and the effects that must be present after rule evaluation. These cases are intentionally small and deterministic; full pipeline benchmarks belong in a separate evaluation job.",
+  "cases": [
+    {
+      "case_id": "eeg_mi_line_noise",
+      "context": {
+        "run_id": "bench_eeg_mi_line",
+        "signal_id": "eeg01",
+        "modality": "EEG",
+        "sfreq": 250.0,
+        "n_channels": 16,
+        "ch_names": ["Fp1", "Fp2", "C3", "C4", "T7", "T8", "O1", "O2", "F3", "F4", "P3", "P4", "FC1", "FC2", "CP1", "CP2"],
+        "goal": "EEG 左右手运动想象分类",
+        "intent_ids": ["eeg.motor_imagery"],
+        "labels_present": true,
+        "quality": {"line_noise_ratio": 0.12},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "require_step", "capability": "filter.notch"},
+        {"effect": "set_param", "target": "ml.train_eval", "params": {"model": "logreg"}},
+        {"effect": "require_step", "capability": "qc.signal_quality"}
+      ]
+    },
+    {
+      "case_id": "eeg_low_channel_count",
+      "context": {
+        "run_id": "bench_eeg_low_ch",
+        "signal_id": "eeg02",
+        "modality": "EEG",
+        "sfreq": 250.0,
+        "n_channels": 4,
+        "ch_names": ["Fp1", "Fp2", "C3", "C4"],
+        "goal": "EEG 静息态 alpha 功率",
+        "intent_ids": ["eeg.resting_power"],
+        "labels_present": false,
+        "quality": {"line_noise_ratio": 0.01},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "avoid_capability", "capability": "artifact.ica"},
+        {"effect": "prefer_capability", "capability": "artifact.regression", "stage": "artifact"}
+      ]
+    },
+    {
+      "case_id": "emg_fatigue",
+      "context": {
+        "run_id": "bench_emg_fatigue",
+        "signal_id": "emg01",
+        "modality": "EMG",
+        "sfreq": 1000.0,
+        "n_channels": 2,
+        "ch_names": ["EMG1", "EMG2"],
+        "goal": "EMG 肌肉疲劳评估",
+        "intent_ids": ["emg.fatigue"],
+        "labels_present": false,
+        "quality": {"line_noise_ratio": 0.01},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "require_step", "capability": "feature.emg_fatigue"},
+        {"effect": "set_param", "target": "feature.emg_fatigue", "params": {"window_s": 1.0}}
+      ]
+    },
+    {
+      "case_id": "ecg_hrv",
+      "context": {
+        "run_id": "bench_ecg_hrv",
+        "signal_id": "ecg01",
+        "modality": "ECG",
+        "sfreq": 500.0,
+        "n_channels": 1,
+        "ch_names": ["ECG"],
+        "goal": "ECG 心率变异性分析",
+        "intent_ids": ["ecg.hrv"],
+        "labels_present": false,
+        "quality": {"line_noise_ratio": 0.01},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "require_step", "capability": "feature.hrv"},
+        {"effect": "note", "text": "ECG 结果为研究/工程指标，不构成临床诊断"}
+      ]
+    },
+    {
+      "case_id": "eeg_causal_route",
+      "context": {
+        "run_id": "bench_eeg_causal",
+        "signal_id": "eeg03",
+        "modality": "EEG",
+        "sfreq": 250.0,
+        "n_channels": 8,
+        "ch_names": ["Fp1", "Fp2", "C3", "C4", "T7", "T8", "O1", "O2"],
+        "goal": "请检查 C3/C4 的因果连接",
+        "intent_ids": ["eeg.connectivity"],
+        "labels_present": false,
+        "quality": {"line_noise_ratio": 0.02},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "route_hint", "intent": "eeg.causal"},
+        {"effect": "set_param", "target": "causal.granger", "params": {"maxlag": 5}}
+      ]
+    },
+    {
+      "case_id": "eeg_mi_high_channel_candidate",
+      "context": {
+        "run_id": "bench_eeg_mi_candidate",
+        "signal_id": "eeg04",
+        "modality": "EEG",
+        "sfreq": 250.0,
+        "n_channels": 32,
+        "ch_names": ["Fp1", "Fp2", "C3", "C4", "T7", "T8", "O1", "O2", "F3", "F4", "P3", "P4", "FC1", "FC2", "CP1", "CP2", "F7", "F8", "P7", "P8", "AF3", "AF4", "FC5", "FC6", "CP5", "CP6", "PO3", "PO4", "Oz", "Cz", "Fz", "Pz"],
+        "goal": "EEG 运动想象分类",
+        "intent_ids": ["eeg.motor_imagery"],
+        "labels_present": true,
+        "quality": {"line_noise_ratio": 0.03},
+        "dataset_tags": ["demo"],
+        "user_constraints": {}
+      },
+      "expected": [
+        {"effect": "set_param", "target": "ml.train_eval", "params": {"model": "svm"}}
+      ]
+    }
+  ]
+}

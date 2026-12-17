@@ -1,0 +1,65 @@
+{
+  "dataset": "emg_real",
+  "source_sha256": "5114b5f907551294ccc6b9531eb5092495cbf69fec154bd67d9866786346dc72",
+  "tolerance": {
+    "raw_rtol": 1e-10,
+    "raw_atol": 1e-09,
+    "window_time_atol": 1e-12,
+    "slope_atol": 1e-09
+  },
+  "real": {
+    "n_windows": 19,
+    "window_times_s": [
+      0.0,
+      0.5,
+      1.0,
+      1.5,
+      2.0,
+      2.5,
+      3.0,
+      3.5,
+      4.0,
+      4.5,
+      5.0,
+      5.5,
+      6.0,
+      6.5,
+      7.0,
+      7.5,
+      8.0,
+      8.5,
+      9.0
+    ],
+    "tasks": {
+      "VL": {
+        "active_channel": "VL",
+        "slope_hz_per_s": 0.06853070175438938,
+        "pvalue": 0.8982035928143712
+      },
+      "BF": {
+        "active_channel": "BF",
+        "slope_hz_per_s": 0.08223684210526627,
+        "pvalue": 0.9121756487025948
+      },
+      "TA": {
+        "active_channel": "TA",
+        "slope_hz_per_s": -1.7955043859649127,
+        "pvalue": 0.013972055888223553
+      },
+      "LG": {
+        "active_channel": "LG",
+        "slope_hz_per_s": -0.7812499999999991,
+        "pvalue": 0.4491017964071856
+      }
+    }
+  },
+  "synthetic": {
+    "sha256": "84e2ecf43e00d50274148c3ec82b900a0aa0595e825f4635f4d2674066913b7d",
+    "n_windows": 119,
+    "slopes": {
+      "EMG1": -0.9989562562313058,
+      "EMG2": -0.9982607979632526
+    },
+    "negative_slope_max": -0.9
+  }
+}

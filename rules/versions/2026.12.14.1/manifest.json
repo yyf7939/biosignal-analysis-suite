@@ -1,0 +1,23 @@
+{
+  "ruleset_version": "2026.12.14.1",
+  "rules_hash": "sha256:ce0085213988092f9f95a881ec52e928783a5be92b1bde4cb12f74cdc2501b09",
+  "parent": null,
+  "created_at": "2026-12-14T14:04:56+00:00",
+  "author": "bootstrap",
+  "note": "initial seed",
+  "rule_count": 9,
+  "rule_ids": [
+    "R-EEG-LINE-001",
+    "R-EEG-LOWCH-001",
+    "R-EEG-MI-001",
+    "R-EEG-CAUSAL-001",
+    "R-EMG-FATIGUE-001",
+    "R-ECG-HRV-001",
+    "R-SAFE-ECG-001",
+    "R-GOV-QC-001",
+    "R-EEG-CONN-ROUTE-001"
+  ],
+  "status_counts": {
+    "active": 9
+  }
+}

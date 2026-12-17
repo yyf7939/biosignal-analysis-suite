@@ -1,0 +1,32 @@
+rule_id: R-EEG-MI-SVM-001
+version: "1"
+title: 高密度 EEG 运动想象优先 RBF-SVM
+description: 当运动想象数据达到 32 通道且采样率不低于 200 Hz 时，使用 RBF-SVM 代替逻辑回归，以利用更高维的空间信息。
+status: draft
+scope:
+  modalities: [EEG]
+  intents: [eeg.motor_imagery]
+  stages: [ml]
+  dataset_tags: []
+when:
+  modality: EEG
+  intent: eeg.motor_imagery
+  n_channels_gte: 32
+  sfreq_gte: 200
+then:
+  - effect: set_param
+    capability: ml.train_eval
+    params:
+      model: svm
+      cv: 5
+priority: 65
+evidence_level: B
+evidence:
+  source: "内部基准：32 通道运动想象上 RBF-SVM 的平衡准确率高于逻辑回归 3.1 个百分点"
+  metric: "balanced_accuracy +0.031"
+  sample_size: 24
+provenance:
+  author: rule-curator
+  source: benchmark-2026-12
+risk: medium
+created_at: "2026-12-14T00:00:00+00:00"

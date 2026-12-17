@@ -1,0 +1,262 @@
+schema_version: "1.0"
+rules:
+  - rule_id: R-EEG-LINE-001
+    version: "2026.12.14.1"
+    title: EEG 工频噪声偏高时强制陷波
+    description: 当 EEG 的 48–52 Hz 或 58–62 Hz 功率占比达到 5% 时，选择器必须保留工频陷波步骤。
+    status: active
+    scope:
+      modalities: [EEG]
+      intents: []
+      stages: [filter]
+      dataset_tags: []
+    when:
+      modality: EEG
+      quality.line_noise_ratio_gte: 0.05
+    then:
+      - effect: require_step
+        capability: filter.notch
+        reason: line noise ratio >= 0.05
+      - effect: set_param
+        capability: filter.notch
+        params:
+          freq: 50.0
+          q: 30.0
+    priority: 70
+    evidence_level: B
+    evidence:
+      source: "工程实践：工频残余会污染 alpha/beta 频段功率"
+      metric: "line_noise_ratio >= 0.05"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-EEG-LOWCH-001
+    version: "2026.12.14.1"
+    title: 低通道数 EEG 回避 ICA
+    description: 少于 6 个通道时 FastICA 不稳定，改用参考回归或保守处理。
+    status: active
+    scope:
+      modalities: [EEG]
+      intents: []
+      stages: [artifact]
+      dataset_tags: []
+    when:
+      modality: EEG
+      n_channels_lte: 5
+    then:
+      - effect: avoid_capability
+        capability: artifact.ica
+      - effect: prefer_capability
+        stage: artifact
+        capability: artifact.regression
+    priority: 60
+    evidence_level: C
+    evidence:
+      source: "ICA 需要足够通道数；低通道数下成分分离不稳定"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-EEG-MI-001
+    version: "2026.12.14.1"
+    title: 运动想象使用正则化线性分类器
+    description: 小样本 EEG 运动想象优先使用 L2 逻辑回归，并在 CV 内做 PCA。
+    status: active
+    scope:
+      modalities: [EEG]
+      intents: [eeg.motor_imagery]
+      stages: [ml]
+      dataset_tags: []
+    when:
+      modality: EEG
+      intent: eeg.motor_imagery
+    then:
+      - effect: set_param
+        capability: ml.train_eval
+        params:
+          model: logreg
+          cv: 5
+          dim_reduction: pca
+    priority: 55
+    evidence_level: C
+    evidence:
+      source: "运动想象通常样本少、特征维度高；线性模型是稳健基线"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-EEG-CAUSAL-001
+    version: "2026.12.14.1"
+    title: 因果分析保留 5 阶 VAR
+    description: 对 250 Hz EEG，5 阶 VAR 覆盖 20 ms 历史，兼顾方向性与样本量。
+    status: active
+    scope:
+      modalities: [EEG]
+      intents: [eeg.causal]
+      stages: [causal]
+      dataset_tags: []
+    when:
+      modality: EEG
+      intent: eeg.causal
+    then:
+      - effect: set_param
+        capability: causal.granger
+        params:
+          maxlag: 5
+    priority: 50
+    evidence_level: C
+    evidence:
+      source: "VAR 阶数需与采样率和预期传导延迟匹配"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-EMG-FATIGUE-001
+    version: "2026.12.14.1"
+    title: 肌电疲劳使用 1 s 滑窗
+    description: 疲劳评估要求 EMG 逐窗中值频率与 RMS，1 s 窗、50% 重叠。
+    status: active
+    scope:
+      modalities: [EMG]
+      intents: [emg.fatigue]
+      stages: [feature]
+      dataset_tags: []
+    when:
+      modality: EMG
+      intent: emg.fatigue
+    then:
+      - effect: require_step
+        capability: feature.emg_fatigue
+      - effect: set_param
+        capability: feature.emg_fatigue
+        params:
+          window_s: 1.0
+          overlap: 0.5
+    priority: 60
+    evidence_level: B
+    evidence:
+      source: "表面肌电疲劳常用 1 s 窗计算 RMS/中值频率"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-ECG-HRV-001
+    version: "2026.12.14.1"
+    title: HRV 前移除异位搏动
+    description: 默认剔除偏离中位 RR 超过 2 倍的异位间期，避免 HRV 被单个早搏主导。
+    status: active
+    scope:
+      modalities: [ECG]
+      intents: [ecg.hrv]
+      stages: [feature]
+      dataset_tags: []
+    when:
+      modality: ECG
+      intent: ecg.hrv
+    then:
+      - effect: require_step
+        capability: feature.hrv
+      - effect: set_param
+        capability: feature.hrv
+        params:
+          remove_ectopic: true
+    priority: 60
+    evidence_level: B
+    evidence:
+      source: "异位搏动会显著抬高 RMSSD 与 pNN50"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-SAFE-ECG-001
+    version: "2026.12.14.1"
+    title: 心电结果不做诊断性表述
+    description: 所有 ECG 分析必须保留质量评估，并在报告中加入研究用途声明。
+    status: active
+    scope:
+      modalities: [ECG]
+      intents: []
+      stages: [qc, report]
+      dataset_tags: []
+    when:
+      modality: ECG
+    then:
+      - effect: require_step
+        capability: qc.signal_quality
+      - effect: add_qc_check
+        check: ecg_rhythm_review
+      - effect: note
+        text: "ECG 结果为研究/工程指标，不构成临床诊断"
+    priority: 80
+    evidence_level: A
+    evidence:
+      source: "安全边界：自动分析不能替代临床判读"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-GOV-QC-001
+    version: "2026.12.14.1"
+    title: 质量评估不可被移除
+    description: 任何模态都必须先经过 qc.signal_quality；该规则本身也受保护能力校验约束。
+    status: active
+    scope:
+      modalities: [EEG, EMG, ECG]
+      intents: []
+      stages: [qc]
+      dataset_tags: []
+    when:
+      modality: [EEG, EMG, ECG]
+    then:
+      - effect: require_step
+        capability: qc.signal_quality
+    priority: 90
+    evidence_level: A
+    evidence:
+      source: "硬性流程不变量"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"
+
+  - rule_id: R-EEG-CONN-ROUTE-001
+    version: "2026.12.14.1"
+    title: 目标含“因果”时补充因果分析意图
+    description: 规则只能追加 route_hint，最终是否纳入仍由方法选择器决定。
+    status: active
+    scope:
+      modalities: [EEG]
+      intents: []
+      stages: [route]
+      dataset_tags: []
+    when:
+      modality: EEG
+      goal_contains: ["因果", "causal", "granger"]
+    then:
+      - effect: route_hint
+        intent: eeg.causal
+    priority: 45
+    evidence_level: C
+    evidence:
+      source: "关键词召回兜底；计划仍由 selector 生成"
+    provenance:
+      author: seed
+      source: built-in
+    risk: low
+    created_at: "2026-12-14T00:00:00+00:00"

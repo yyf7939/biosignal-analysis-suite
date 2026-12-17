@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "biosignal-analysis-suite"
+version = "0.2.0"
+description = "Modality-aware EEG/EMG/ECG analysis suite with a versioned rule store and auditable orchestration"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "BioSignal Analysis Suite" }]
+dependencies = [
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "scikit-learn>=1.4",
+  "matplotlib>=3.8",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+deep = ["torch>=2.2", "braindecode>=0.8"]
+mne = ["mne>=1.6"]
+excel = ["openpyxl>=3.1"]
+dev = ["jsonschema>=4.0"]
+
+[project.scripts]
+biosig = "biosig.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["biosig*"]
+
+[tool.setuptools.package-data]
+biosig = [
+  "py.typed",
+  "report_assets/*.css",
+  "report_assets/*.svg",
+]
+"biosig.resources" = [
+  "rules/*.json",
+  "rules/*.yaml",
+  "rules/benchmarks/*.json",
+  "rules/versions/*/*.json",
+  "rules/versions/*/*.yaml",
+  "schemas/*.json",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

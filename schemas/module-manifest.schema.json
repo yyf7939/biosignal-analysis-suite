@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://biosig.local/schemas/module-manifest.schema.json",
+  "title": "CapabilitySpec",
+  "description": "Manifest a third-party capability must expose through CapabilitySpec / @register.",
+  "type": "object",
+  "required": ["name", "version", "title", "stage", "modalities", "input_ports", "output_ports"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_.-]+$"},
+    "version": {"type": "string"},
+    "title": {"type": "string"},
+    "description": {"type": "string"},
+    "stage": {
+      "type": "string",
+      "enum": ["qc", "preprocess", "filter", "artifact", "epoch", "feature", "reduce", "timefreq", "causal", "source", "ml", "dl", "explain", "stats", "viz", "report"]
+    },
+    "modalities": {"type": "array", "items": {"type": "string", "enum": ["EEG", "EMG", "ECG", "ANY", "UNKNOWN"]}},
+    "input_ports": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "kind"],
+        "properties": {
+          "name": {"type": "string"},
+          "kind": {
+            "type": "string",
+            "enum": ["signal", "epochs", "features", "figure", "stats", "model", "quality", "spectral", "tfr", "connectivity", "causal", "report", "bundle", "source", "sleep", "seizure", "delineation", "aami", "attribution", "compliance", "any"]
+          },
+          "required": {"type": "boolean"},
+          "description": {"type": "string"}
+        }
+      }
+    },
+    "output_ports": {"type": "object", "additionalProperties": {"type": "object"}},
+    "params_schema": {"type": "object"},
+    "deterministic": {"type": "boolean"},
+    "cost": {"type": "string", "enum": ["low", "medium", "high"]},
+    "variadic_inputs": {"type": "boolean"},
+    "limitations": {"type": "array", "items": {"type": "string"}}
+  },
+  "additionalProperties": false
+}

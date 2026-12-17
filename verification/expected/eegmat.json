@@ -1,0 +1,67 @@
+{
+  "dataset": "eegmat",
+  "bands": [
+    "delta",
+    "theta",
+    "alpha",
+    "beta",
+    "gamma"
+  ],
+  "unit": "uV^2",
+  "channels_per_signal": 20,
+  "aux_channels": [
+    "A1-A2",
+    "A2-A1"
+  ],
+  "tolerance": {
+    "relative": 1e-09,
+    "absolute": 1e-09
+  },
+  "group": {
+    "delta": {
+      "n_pairs": 36,
+      "background_mean": 14.248328702992918,
+      "background_sd": 6.802983507365141,
+      "arithmetic_mean": 14.982523330806012,
+      "arithmetic_sd": 7.098385276470183,
+      "difference_mean": 0.7341946278130957,
+      "difference_sd": 6.239878920161394
+    },
+    "theta": {
+      "n_pairs": 36,
+      "background_mean": 5.530385942292658,
+      "background_sd": 2.436208818290316,
+      "arithmetic_mean": 5.0640714369585,
+      "arithmetic_sd": 1.9933809902418864,
+      "difference_mean": -0.4663145053341587,
+      "difference_sd": 1.823626810482238
+    },
+    "alpha": {
+      "n_pairs": 36,
+      "background_mean": 20.542740609735418,
+      "background_sd": 15.449427708321968,
+      "arithmetic_mean": 13.600094841149337,
+      "arithmetic_sd": 11.957921294880935,
+      "difference_mean": -6.94264576858608,
+      "difference_sd": 10.764674022283689
+    },
+    "beta": {
+      "n_pairs": 36,
+      "background_mean": 5.933476944640194,
+      "background_sd": 2.9914633773911756,
+      "arithmetic_mean": 5.271608006675388,
+      "arithmetic_sd": 2.8810852610475934,
+      "difference_mean": -0.6618689379648057,
+      "difference_sd": 1.151137041775223
+    },
+    "gamma": {
+      "n_pairs": 36,
+      "background_mean": 0.518596111660983,
+      "background_sd": 0.3334840550483632,
+      "arithmetic_mean": 0.616913874890257,
+      "arithmetic_sd": 0.3808544647795884,
+      "difference_mean": 0.09831776322927405,
+      "difference_sd": 0.1875425998734969
+    }
+  }
+}

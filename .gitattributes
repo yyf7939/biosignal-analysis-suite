@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+*.edf binary
+*.bdf binary
+*.dat binary
+*.atr binary
+*.npz binary
+*.npy binary
+*.joblib binary
+*.pkl binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary

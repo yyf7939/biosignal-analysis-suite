@@ -1,0 +1,32 @@
+{
+  "request_id": "analysis_001",
+  "goal": "EEG 做静息态 alpha 功率与地形图；EMG 评估肌肉疲劳；ECG 做心率变异性分析。",
+  "signals": [
+    {
+      "signal_id": "eeg01",
+      "path": "data/eeg.npz",
+      "modality_hint": null,
+      "units": "uV",
+      "metadata": {"subject_id": "sub-01"}
+    },
+    {
+      "signal_id": "emg01",
+      "path": "data/emg.npz",
+      "modality_hint": null,
+      "units": "uV",
+      "metadata": {"subject_id": "sub-01"}
+    },
+    {
+      "signal_id": "ecg01",
+      "path": "data/ecg.npz",
+      "modality_hint": null,
+      "units": "mV",
+      "metadata": {"subject_id": "sub-01"}
+    }
+  ],
+  "intent_hints": [],
+  "constraints": {"abort_on_ambiguous": false},
+  "outputs": ["report", "figures", "metrics"],
+  "seed": 42,
+  "user_role": "researcher"
+}

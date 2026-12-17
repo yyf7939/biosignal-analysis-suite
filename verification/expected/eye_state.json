@@ -1,0 +1,65 @@
+{
+  "dataset": "eye_state",
+  "raw_sha256": "e6eccba033d8ce56d38d2f0cca2087356705425a5a2ddbb1012ef3b892bd5a4b",
+  "clean_sha256": "9ddcb61f775c15e036cf7d219106ea3f698346b9fd89c31e1ae15f5e7496654c",
+  "channels": [
+    "AF3",
+    "F7",
+    "F3",
+    "FC5",
+    "T7",
+    "P7",
+    "O1",
+    "O2",
+    "P8",
+    "T8",
+    "FC6",
+    "F4",
+    "F8",
+    "AF4"
+  ],
+  "counts": {
+    "0": 8257,
+    "1": 6723
+  },
+  "label_changes": 23,
+  "bad_indices": [
+    898,
+    10386,
+    11509,
+    13179
+  ],
+  "n_windows": 58,
+  "tail_samples": 132,
+  "primary": {
+    "n": 38
+  },
+  "sensitivity": {
+    "n": 41
+  },
+  "removed_components": [
+    1,
+    6
+  ],
+  "kurtosis": [
+    0.163,
+    11.74,
+    3.399,
+    0.316,
+    -0.548,
+    1.849,
+    7.055,
+    0.382,
+    1.661,
+    1.07,
+    0.838,
+    0.263,
+    2.165
+  ],
+  "tolerance": {
+    "alpha_rtol": 1e-11,
+    "alpha_atol": 1e-06,
+    "clean_atol": 1e-12,
+    "band_atol": 1e-09
+  }
+}

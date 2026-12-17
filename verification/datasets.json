@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "policy": {
+    "raw_data_in_version_control": false,
+    "large_files_in_version_control": false,
+    "evidence_is_read_only": true,
+    "independent_of_biosig_for_L1_L2": true
+  },
+  "datasets": {
+    "eegmat": {
+      "title": "EEG During Mental Arithmetic Tasks",
+      "source": "PhysioNet",
+      "version": "1.0.0",
+      "license": "ODC-By-1.0",
+      "url": "https://physionet.org/content/eegmat/1.0.0/",
+      "raw_dir": "runs/new-real-data/eegmat",
+      "checksum_file": "runs/new-real-data/eegmat/SHA256SUMS.txt",
+      "evidence_dir": "runs/new-real-data/eegmat_paired_final",
+      "declared": {
+        "subjects": 36,
+        "sessions_per_subject": 2,
+        "signals": 72,
+        "pairs": 36,
+        "sfreq_hz": 500,
+        "channels_per_signal": 20
+      },
+      "files": {
+        "pairs": "runs/new-real-data/eegmat_paired_final/paired_spectral.json",
+        "results": "runs/new-real-data/eegmat_paired_final/results.json",
+        "manifest": "runs/new-real-data/eegmat_paired_final/manifest.json",
+        "subject_info": "runs/new-real-data/eegmat/subject-info.csv",
+        "readme": "runs/new-real-data/eegmat/README.txt"
+      },
+      "notes": [
+        "Raw EDF files and their SHA256SUMS are outside version control.",
+        "The saved 36-pair product is reused; the full 36-pair analysis is not re-run.",
+        "The ECG channel in each EDF is excluded by the application and is not part of the 20-channel EEG matrix."
+      ]
+    },
+    "eye_state": {
+      "title": "UCI EEG Eye State",
+      "source": "UCI Machine Learning Repository / Oliver Roesler (2013)",
+      "version": "1.0",
+      "license": "CC-BY-4.0",
+      "url": "https://doi.org/10.24432/C57G7J",
+      "raw": "runs/github-eye-state/raw/EEG_Eye_State.arff",
+      "clean": "runs/github-eye-state/eeg_eye_clean.npz",
+      "cleaning_dir": "runs/github-eye-state/cleaning",
+      "analysis_dir": "runs/github-eye-state/analysis",
+      "evidence_dir": "runs/github-eye-state/biosig_run",
+      "declared": {
+        "subjects": 1,
+        "samples": 14980,
+        "channels": 14,
+        "sfreq_hz": 128,
+        "window_samples": 256,
+        "complete_windows": 58,
+        "tail_samples": 132
+      },
+      "files": {
+        "raw": "runs/github-eye-state/raw/EEG_Eye_State.arff",
+        "clean": "runs/github-eye-state/eeg_eye_clean.npz",
+        "window_csv": "runs/github-eye-state/analysis/window_alpha.csv",
+        "summary": "runs/github-eye-state/analysis/summary.json",
+        "cleaning": "runs/github-eye-state/cleaning/cleaning.json",
+        "spectral": "runs/github-eye-state/biosig_run/artifacts/uci_eeg_eye_state_qc_tf_welch_07.spectral.json",
+        "ica": "runs/github-eye-state/biosig_run/artifacts/uci_eeg_eye_state_qc_artifact_ica_05.components.json",
+        "manifest": "runs/github-eye-state/biosig_run/manifest.json"
+      },
+      "notes": [
+        "The raw amplitude unit is unknown; values are reported as a.u., not uV.",
+        "Window timing uses non-overlapping 256-sample windows at 128 Hz; the final 132 samples are not analyzed.",
+        "Anomaly rows are marked from a per-channel median threshold of 1000 before any window statistics."
+      ]
+    },
+    "mitdb": {
+      "title": "MIT-BIH Arrhythmia Database, record 100",
+      "source": "PhysioNet",
+      "version": "1.0.0",
+      "license": "ODC-By-1.0",
+      "url": "https://physionet.org/content/mitdb/1.0.0/",
+      "raw_dir": "runs/new-real-data/raw",
+      "evidence_dir": "runs/new-real-data/ecg_final2",
+      "declared": {
+        "record": "100",
+        "sfreq_hz": 360,
+        "channels": 2,
+        "duration_s": 1805.556,
+        "n_annotations": 2273,
+        "n_beat_annotations": 2272,
+        "n_rr_intervals": 2271
+      },
+      "files": {
+        "header": "runs/new-real-data/raw/100.hea",
+        "signal": "runs/new-real-data/raw/100.dat",
+        "annotations": "runs/new-real-data/raw/100.atr",
+        "features": "runs/new-real-data/ecg_final2/artifacts/mitdb_100_hrv_feature_hrv_04.features.json",
+        "results": "runs/new-real-data/ecg_final2/results.json",
+        "manifest": "runs/new-real-data/ecg_final2/manifest.json"
+      },
+      "notes": [
+        "The application detects R peaks from the ECG waveform; the .atr file is used here as an independent expert reference.",
+        "HRV parameters are aligned to fs_interp=4 Hz, LF 0.04-0.15 Hz, HF 0.15-0.40 Hz, and Kubios-style local-median correction.",
+        "A mismatch between detected peaks and expert annotations is reported as a finding, not hidden by a looser tolerance."
+      ]
+    },
+    "emg_real": {
+      "title": "Electromyography and Dynamometry of the Lower Limb of the Elderly, subject 1",
+      "source": "Silva et al. (2024), Biomedical Signal Processing and Control 88:105635",
+      "version": "public repository snapshot used by run real_sub01_audit",
+      "license": "CC0-1.0",
+      "url": "https://doi.org/10.1016/j.bspc.2023.105635",
+      "source_note": "The external workbook path is read from the saved run manifest or --emg-source; it is never copied into this repository.",
+      "evidence_dir": "runs/real-data/sub-01",
+      "synthetic": "examples/data/emg_fatigue.npz",
+      "synthetic_demo_evidence": "runs/demo/artifacts/demo_multimodal_001_feature_emg_fatigue_27.features.json",
+      "declared": {
+        "subject": "sub-01",
+        "tasks": 4,
+        "channels_per_task": 4,
+        "sfreq_hz": 2000,
+        "samples_per_task": 20001,
+        "window_s": 1.0,
+        "overlap": 0.5,
+        "windows_per_task": 19,
+        "band_hz": [20.0, 450.0]
+      },
+      "files": {
+        "results": "runs/real-data/sub-01/results.json",
+        "manifest": "runs/real-data/sub-01/manifest.json",
+        "feature_glob": "runs/real-data/sub-01/artifacts/*_feature_emg_fatigue_*.features.json",
+        "trend_glob": "runs/real-data/sub-01/artifacts/*_stats_trend_*.stats.json"
+      },
+      "notes": [
+        "Real-data verification is traceability of the actual windows, filter chain, and recorded slope direction; it is not a claim that every subject fatigues.",
+        "The synthetic demo is a positive control with a designed median-frequency decline and must not be presented as biological evidence.",
+        "Only subject 1 is in this focused verification; the 30-subject cohort run is separate evidence and is not re-analyzed here."
+      ]
+    }
+  }
+}
+

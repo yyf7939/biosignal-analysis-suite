@@ -1,0 +1,80 @@
+{
+  "audit_id": "P1.5-HRV-annotation-review",
+  "status": "scientific_acceptance_failed",
+  "scope": "MIT-BIH record 100, saved HRV run ecg_final2 vs expert .atr annotations",
+  "historical_report": {
+    "json": "verification/results/latest.json",
+    "markdown": "verification/results/latest.md",
+    "changed_by_this_audit": false
+  },
+  "record": {
+    "header": "100 2 360 650000",
+    "sfreq_hz": 360.0,
+    "n_samples": 650000,
+    "duration_s": 1805.5555555555557
+  },
+  "annotation_parse": {
+    "n_annotations": 2273,
+    "n_beat_annotations": 2272,
+    "n_rr_intervals": 2271,
+    "code_counts": {
+      "1": 2238,
+      "5": 1,
+      "8": 33,
+      "28": 1
+    },
+    "first_annotation": {
+      "sample": 18,
+      "code": 28,
+      "symbol": "LEARN",
+      "is_beat": false
+    },
+    "first_beat": {
+      "sample": 77,
+      "time_s": 0.21388888888888888,
+      "code": 1,
+      "symbol": "N"
+    },
+    "last_beat": {
+      "sample": 649584,
+      "time_s": 1804.4,
+      "code": 1
+    },
+    "aux_padding": "3-byte AUX text at the start is padded to an even byte boundary; without padding the stream misaligns"
+  },
+  "saved_peaks": {
+    "n_peaks": 2250,
+    "n_rr": 2249,
+    "first_samples": [19, 151, 410, 616, 738, 950, 1318, 1527, 1886, 2344],
+    "seconds_to_samples_max_residual": 5.820766091346741e-11
+  },
+  "checks": {
+    "time_unit": {
+      "status": "not_the_cause",
+      "detail": "Header sampling rate is 360 Hz; saved peak seconds multiplied by 360 land on integer samples with max residual 5.8e-11 samples."
+    },
+    "time_origin": {
+      "status": "not_the_cause",
+      "detail": "Both signal and annotations start at sample 0. The first expert N beat is at sample 77; an independent 5-15 Hz peak detector finds its first QRS at sample 76. The saved first peak at sample 19 is a low-amplitude deflection, not the QRS at sample 77."
+    },
+    "beat_type_filter": {
+      "status": "not_the_cause",
+      "detail": "Only code 28 (LEARN) is excluded by the standard beat-code filter. Including it changes 2272 to 2273 beats and F1 from 0.134454 to 0.134866; the mismatch remains."
+    },
+    "matching_window": {
+      "status": "not_the_cause",
+      "detail": "50 ms equals 18 samples at 360 Hz. Nearest-neighbour F1 at 50/100/150/200/250 ms is 0.134454/0.258293/0.380133/0.497174/0.612248; even a 250 ms window does not rescue the match."
+    },
+    "constant_offset": {
+      "status": "not_the_cause",
+      "detail": "Nearest-neighbour offset median is -1.5 samples but the interquartile range is [-72, 70] samples and the range is [-411, 174]; this is not a constant time-origin or unit shift."
+    },
+    "parser_alignment": {
+      "status": "not_the_cause",
+      "detail": "The correct padded AUX parser yields 2273 annotations and the first N at sample 77. A no-padding parser yields 1736 beats and a first beat at sample 1046, proving that padding must be handled; the comparison uses the padded parser."
+    }
+  },
+  "conclusion": "The saved R-peak train does not reproduce the expert beat annotations. The HRV formulas reproduce the saved RR series exactly, but that is only arithmetic consistency on an unvalidated RR source. HRV scientific acceptance remains failed pending R-peak/annotation alignment; no application code was changed in P1.5.",
+  "historical_results_preserved": true
+}
+

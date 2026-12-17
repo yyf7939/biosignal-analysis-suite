@@ -1,0 +1,580 @@
+:root {
+  --ink: #16233b;
+  --teal: #0f6b73;
+  --amber: #b86418;
+  --paper: #fbf9f4;
+  --line: #d8d3c8;
+  --muted: #5a6475;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 28px 20px 44px;
+  background-color: #f1ede4;
+  color: var(--ink);
+  font-family: "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC",
+    "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 0.96875rem;
+  line-height: 1.78;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body > main.paper {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 48px 56px 40px;
+  background-color: var(--paper);
+  border: 1px solid var(--line);
+}
+
+/* Masthead */
+header.masthead {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(260px, 420px);
+  gap: 28px 36px;
+  align-items: center;
+  padding-bottom: 26px;
+  border-bottom: 2px solid var(--ink);
+}
+
+header.masthead .intro {
+  min-width: 0;
+}
+
+header.masthead .intro .kicker {
+  margin: 0 0 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+header.masthead .intro h1 {
+  margin: 0 0 12px;
+  font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STZhongsong",
+    "PMingLiU", Georgia, "Times New Roman", serif;
+  font-size: clamp(1.65rem, 2.5vw, 2.15rem);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+header.masthead .intro p.goal {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 0.95rem;
+  line-height: 1.72;
+  color: var(--muted);
+}
+
+header.masthead .artwork {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  padding: 8px 0 8px 28px;
+  border-left: 1px solid var(--line);
+}
+
+header.masthead .artwork svg {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+}
+
+/* Table of Contents */
+nav.toc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+nav.toc a {
+  display: inline-block;
+  padding: 2px 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+nav.toc a:hover,
+nav.toc a:focus-visible {
+  color: var(--teal);
+  border-bottom-color: var(--teal);
+  outline: none;
+}
+
+/* Overview & Metrics */
+section.overview {
+  margin-top: 26px;
+}
+
+section.overview .metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background-color: var(--line);
+  border: 1px solid var(--line);
+}
+
+section.overview .metric {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 15px 18px;
+  background-color: var(--paper);
+}
+
+section.overview .metric span {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+}
+
+section.overview .metric strong {
+  display: block;
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+section.overview .metric:nth-child(2) strong {
+  color: var(--teal);
+}
+
+section.overview .metric:nth-child(4) strong {
+  color: var(--amber);
+}
+
+/* .chart container only — intentionally no rules for elements inside .chart */
+section.overview .chart {
+  margin-top: 20px;
+  padding: 16px 18px;
+  border: 1px solid var(--line);
+  background-color: #ffffff;
+  overflow-x: auto;
+}
+
+/* Chapters */
+section.chapter {
+  margin-top: 40px;
+  padding-top: 24px;
+  border-top: 1px solid var(--line);
+}
+
+section.chapter h2 {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin: 0 0 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-family: "Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", "STZhongsong",
+    "PMingLiU", Georgia, "Times New Roman", serif;
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+section.chapter h2 .num {
+  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+}
+
+section.chapter h3 {
+  margin: 24px 0 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--amber);
+  font-size: 1.05rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+section.chapter p {
+  margin: 0 0 12px;
+  color: var(--ink);
+}
+
+section.chapter ul {
+  margin: 0 0 14px;
+  padding-left: 1.35em;
+}
+
+section.chapter li {
+  margin-bottom: 6px;
+  line-height: 1.72;
+}
+
+section.chapter li::marker {
+  color: var(--teal);
+}
+
+/* Collapsible details */
+section.chapter details {
+  margin: 14px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  background-color: #f6f3eb;
+}
+
+section.chapter details > summary {
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+section.chapter details > summary::marker {
+  color: var(--teal);
+}
+
+section.chapter details[open] > summary {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Data tables: three-line academic style + horizontal scroll without text crushing */
+section.chapter .table-wrap {
+  width: 100%;
+  margin: 16px 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1.5px solid var(--ink);
+  background-color: var(--paper);
+}
+
+section.chapter .table-wrap table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+
+section.chapter .table-wrap thead th {
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--ink);
+  background-color: #f3efe4;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+section.chapter .table-wrap tbody td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  min-width: 5.5em;
+  max-width: 28rem;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  color: var(--ink);
+}
+
+section.chapter .table-wrap tbody tr:last-child td {
+  border-bottom: none;
+}
+
+section.chapter .table-wrap tbody tr:hover td {
+  background-color: #f7f4eb;
+}
+
+/* Figures */
+section.chapter figure {
+  margin: 20px 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background-color: #ffffff;
+}
+
+section.chapter figure img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+
+section.chapter figure figcaption {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* Blockquote */
+section.chapter blockquote {
+  margin: 16px 0;
+  padding: 11px 16px;
+  border-left: 3px solid var(--teal);
+  background-color: #f5f2e9;
+  font-size: 0.94rem;
+  line-height: 1.72;
+  color: var(--ink);
+}
+
+section.chapter blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+/* Inline code & links */
+section.chapter code {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--line);
+  background-color: #efeae0;
+  font-family: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.85em;
+  color: #114850;
+}
+
+section.chapter a {
+  color: var(--teal);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(15, 107, 115, 0.45);
+}
+
+section.chapter a:hover,
+section.chapter a:focus-visible {
+  color: var(--amber);
+  text-decoration-color: var(--amber);
+}
+
+/* Footer */
+footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: 44px;
+  padding-top: 16px;
+  border-top: 1.5px solid var(--ink);
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+/* Responsive Tablet & Mobile */
+@media (max-width: 900px) {
+  body {
+    padding: 0;
+    background-color: var(--paper);
+  }
+
+  body > main.paper {
+    padding: 32px 28px 36px;
+    border: none;
+  }
+
+  header.masthead {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  header.masthead .artwork {
+    justify-content: flex-start;
+    padding: 14px 0 0;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+
+  section.overview .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  body > main.paper {
+    padding: 22px 16px 28px;
+  }
+
+  nav.toc {
+    gap: 6px 14px;
+  }
+
+  nav.toc a {
+    font-size: 0.84rem;
+  }
+
+  section.overview .metrics {
+    grid-template-columns: 1fr;
+  }
+
+  section.chapter {
+    margin-top: 30px;
+    padding-top: 18px;
+  }
+
+  section.chapter h2 {
+    font-size: 1.2rem;
+  }
+
+  section.chapter .table-wrap thead th,
+  section.chapter .table-wrap tbody td {
+    padding: 7px 10px;
+    font-size: 0.84rem;
+  }
+}
+
+/* A4 Print Layout — no forced page break per chapter */
+@page {
+  size: A4 portrait;
+  margin: 15mm 14mm 16mm;
+}
+
+@media print {
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body {
+    padding: 0;
+    background-color: #ffffff;
+    font-size: 10pt;
+    line-height: 1.62;
+  }
+
+  body > main.paper {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    background-color: #ffffff;
+    border: none;
+  }
+
+  header.masthead {
+    grid-template-columns: minmax(0, 1.4fr) minmax(180px, 300px);
+    gap: 18px;
+    padding-bottom: 14px;
+    break-inside: avoid;
+  }
+
+  header.masthead .artwork {
+    padding: 4px 0 4px 16px;
+  }
+
+  nav.toc {
+    gap: 4px 14px;
+    padding: 8px 0;
+    break-inside: avoid;
+  }
+
+  nav.toc a {
+    font-size: 8.5pt;
+  }
+
+  section.overview {
+    margin-top: 14px;
+  }
+
+  section.overview .metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    break-inside: avoid;
+  }
+
+  section.overview .metric {
+    padding: 9px 11px;
+    background-color: #ffffff;
+  }
+
+  section.overview .metric strong {
+    font-size: 13pt;
+  }
+
+  section.overview .chart {
+    margin-top: 12px;
+    padding: 10px 12px;
+    overflow: visible;
+    break-inside: avoid;
+  }
+
+  section.chapter {
+    margin-top: 20px;
+    padding-top: 14px;
+  }
+
+  section.chapter h2,
+  section.chapter h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  section.chapter .table-wrap {
+    overflow: visible;
+  }
+
+  section.chapter .table-wrap table {
+    width: 100%;
+    font-size: 8.5pt;
+  }
+
+  section.chapter .table-wrap thead {
+    display: table-header-group;
+  }
+
+  section.chapter .table-wrap tr,
+  section.chapter figure,
+  section.chapter blockquote,
+  section.chapter details {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  section.chapter a {
+    text-decoration: none;
+  }
+
+  footer {
+    margin-top: 22px;
+    padding-top: 10px;
+    break-inside: avoid;
+  }
+}

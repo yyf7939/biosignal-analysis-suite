@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://biosig.local/schemas/run-manifest.schema.json",
+  "title": "RunManifest",
+  "type": "object",
+  "required": ["run_id", "request", "plan", "steps", "artifacts", "status", "outputs", "environment", "started_at"],
+  "properties": {
+    "run_id": {"type": "string"},
+    "request": {"type": "object"},
+    "plan": {"type": "object"},
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step_id", "capability", "status"],
+        "properties": {
+          "step_id": {"type": "string"},
+          "capability": {"type": "string"},
+          "status": {"type": "string", "enum": ["pending", "running", "success", "skipped", "failed"]},
+          "started_at": {"type": "string"},
+          "ended_at": {"type": "string"},
+          "elapsed_ms": {"type": "number"},
+          "error": {"type": "string"},
+          "warnings": {"type": "array", "items": {"type": "string"}},
+          "metrics": {"type": "object"},
+          "outputs": {"type": "object"}
+        }
+      }
+    },
+    "artifacts": {"type": "object"},
+    "status": {"type": "string", "enum": ["success", "failed"]},
+    "outputs": {"type": "object", "additionalProperties": {"type": "string"}},
+    "environment": {"type": "object"},
+    "started_at": {"type": "string"},
+    "ended_at": {"type": "string"},
+    "elapsed_ms": {"type": "number"},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "delivery_status": {
+      "type": "string",
+      "enum": ["complete", "partial", "incomplete"]
+    },
+    "delivery_reasons": {"type": "array", "items": {"type": "string"}},
+    "provenance": {
+      "type": "object",
+      "required": [
+        "schema_version",
+        "code",
+        "runtime",
+        "rules",
+        "random_seed",
+        "inputs",
+        "inputs_sha256",
+        "annotations_sha256"
+      ],
+      "properties": {
+        "schema_version": {"const": "provenance/1"},
+        "code": {"type": "object"},
+        "runtime": {"type": "object"},
+        "rules": {"type": "object"},
+        "random_seed": {"type": "integer", "minimum": 0},
+        "inputs": {"type": "array", "items": {"type": "object"}},
+        "inputs_sha256": {"type": "string", "pattern": "^sha256:"},
+        "annotations_sha256": {"type": "string", "pattern": "^sha256:"}
+      },
+      "additionalProperties": true
+    },
+    "provenance_sha256": {
+      "type": "string",
+      "pattern": "^sha256:"
+    }
+  },
+  "additionalProperties": false
+}

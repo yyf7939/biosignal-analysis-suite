@@ -1,0 +1,8 @@
+{
+  "TaskName": "motor",
+  "SamplingFrequency": 160.0,
+  "PowerLineFrequency": 50,
+  "EEGReference": "unknown",
+  "SoftwareFilters": "biosig",
+  "RecordingType": "continuous"
+}

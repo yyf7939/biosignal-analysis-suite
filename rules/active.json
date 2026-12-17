@@ -1,0 +1,14 @@
+{
+  "ruleset_version": "2026.12.14.2",
+  "path": "versions/2026.12.14.2",
+  "rules_hash": "sha256:fcda66bb7864cf25e8d29411c5b949c87916a93e77d81cad65c5e1e060fa4fc1",
+  "activation": {
+    "stage": "active",
+    "percent": 100,
+    "salt": "biosig"
+  },
+  "previous": "2026.12.14.1",
+  "approved_by": "reviewer-a",
+  "activated_at": "2026-12-14T14:16:19+00:00",
+  "note": "restore validated candidate"
+}

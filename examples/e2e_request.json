@@ -1,0 +1,71 @@
+{
+  "request_id": "demo_multimodal_001",
+  "goal": "请分析这组多模态生理信号：EEG 做左右手运动想象分类，并检验 C3/C4 的 Granger 因果连接；EMG 评估肌肉疲劳（中值频率是否随时间下降）；ECG 做心率变异性分析。输出图表、统计检验和可复现报告。",
+  "signals": [
+    {
+      "signal_id": "eeg01",
+      "path": "data/eeg_motor_imagery.npz",
+      "modality_hint": null,
+      "ch_names": null,
+      "sfreq": null,
+      "units": null,
+      "events": [],
+      "metadata": {
+        "dataset_tags": [
+          "demo",
+          "motor_imagery"
+        ]
+      }
+    },
+    {
+      "signal_id": "emg01",
+      "path": "data/emg_fatigue.npz",
+      "modality_hint": null,
+      "ch_names": null,
+      "sfreq": null,
+      "units": null,
+      "events": [],
+      "metadata": {
+        "dataset_tags": [
+          "demo",
+          "fatigue"
+        ]
+      }
+    },
+    {
+      "signal_id": "ecg01",
+      "path": "data/ecg_hrv.npz",
+      "modality_hint": null,
+      "ch_names": null,
+      "sfreq": null,
+      "units": null,
+      "events": [],
+      "metadata": {
+        "dataset_tags": [
+          "demo",
+          "hrv"
+        ]
+      }
+    }
+  ],
+  "intent_hints": [],
+  "constraints": {
+    "abort_on_ambiguous": false,
+    "max_runtime_s": 600
+  },
+  "outputs": [
+    "report",
+    "figures",
+    "metrics"
+  ],
+  "locale": "zh-CN",
+  "seed": 42,
+  "user_role": "researcher",
+  "allow_rule_auto_activation": false,
+  "metadata": {
+    "dataset_tags": [
+      "demo"
+    ],
+    "dataset_manifest": "examples\\data\\dataset.json"
+  }
+}

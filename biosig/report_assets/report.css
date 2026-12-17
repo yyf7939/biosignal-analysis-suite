@@ -1,0 +1,124 @@
+/* Report-specific charts and compact screen layouts. */
+a {color:var(--teal);text-underline-offset:3px}
+main {overflow-wrap:anywhere}
+.masthead h1, section.chapter h2 {font-family:"STZhongsong","SimSun",serif}
+.chart h2 {font-size:1.15rem;line-height:1.35;margin:0 0 6px}
+.chart small {font-size:.82rem;font-weight:500;color:var(--muted);margin-left:.4em}
+.chart p,.run-info {font-size:.82rem;color:var(--muted);margin:12px 0 0}
+.chart p a {float:right}
+.band {display:grid;grid-template-columns:5em 1fr 7em 7em 8em;align-items:center;
+       padding:7px 0;border-bottom:1px solid #eae8e1;line-height:1.5;font-size:.91rem;text-align:right}
+.band b {text-align:left;font-weight:600}
+.band span,.band strong {font-family:Consolas,monospace}
+.key span,.key strong,.key b {font:500 .82rem/1.5 "Microsoft YaHei",sans-serif;color:var(--muted)}
+.tracks {display:grid;gap:3px;border-left:1px solid #b1b9bc}
+.tracks i {display:block;height:7px}
+.base,.key span:nth-child(3)::before {background:var(--teal)}
+.task,.key span:nth-child(4)::before {background:var(--amber)}
+.key span::before {content:"";display:inline-block;width:.68em;height:.68em;margin-right:.4em}
+summary {cursor:pointer}
+.run-info code {white-space:normal}
+section.chapter .table-wrap tbody td {overflow-wrap:anywhere;word-break:normal}
+section.chapter .wide :is(td,th):nth-last-child(-n+3) {text-align:right}
+section.chapter .records .table-wrap {max-height:65vh}
+section.chapter .records th {position:sticky;top:0}
+section.chapter .warnings summary {color:#925016}
+section.chapter .warnings ul {max-height:18rem;overflow:auto;font:13px/1.5 Consolas,monospace}
+section.chapter .records td:first-child {font-weight:600;color:var(--teal)}
+section.chapter figure.figure-topomap,
+section.chapter figure.figure-electrodes {
+  margin-left:auto;margin-right:auto;padding:10px;
+}
+section.chapter figure.figure-topomap {max-width:320px}
+section.chapter figure.figure-electrodes {max-width:600px}
+section.chapter figure.figure-topomap img,
+section.chapter figure.figure-electrodes img {width:100%;max-width:100%}
+section.chapter figure .figure-link {display:block;line-height:0}
+section.chapter figure .figure-link:hover img {border-color:var(--teal)}
+section.chapter figure.figure-flow .flow-mobile {display:none}
+section.chapter figure.figure-flow .flow-mobile-header {
+  color:var(--ink);font-weight:600;font-size:12px;line-height:1.45;margin:0 0 14px;
+  padding-bottom:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere;
+}
+section.chapter figure.figure-flow .flow-mobile-branch {
+  color:var(--teal);font-size:12px;font-weight:600;margin:10px 0 8px;
+}
+section.chapter figure.figure-flow .flow-mobile-grid {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:14px 10px;list-style:none;margin:0;padding:0;
+}
+section.chapter figure.figure-flow .flow-node {
+  position:relative;min-width:0;padding:2px 0;text-align:center;
+}
+section.chapter figure.figure-flow .flow-node:not(.last)::after {
+  content:"";position:absolute;top:14px;left:calc(50% + 12px);width:calc(100% - 14px);
+  border-top:1px solid #93afb3;
+}
+section.chapter figure.figure-flow .flow-node-number {
+  display:inline-flex;align-items:center;justify-content:center;
+  width:24px;height:24px;border-radius:50%;background:var(--teal);
+  color:#fff;font-size:12px;font-weight:600;line-height:1;vertical-align:middle;
+}
+section.chapter figure.figure-flow .flow-node.last .flow-node-number {background:var(--amber)}
+section.chapter figure.figure-flow .flow-node-name {
+  display:block;margin-top:6px;font-size:13px;font-weight:600;
+  line-height:1.35;color:var(--ink);overflow-wrap:anywhere;
+}
+section.chapter figure.figure-flow .flow-node-param {
+  display:block;margin-top:2px;font-size:11px;line-height:1.3;
+  color:var(--muted);min-height:1em;overflow-wrap:anywhere;
+}
+@media screen and (max-width:900px) {
+  header.masthead .artwork {display:none}
+  section.overview .metrics {grid-template-columns:repeat(2,minmax(0,1fr))}
+  section.overview .metric {padding:10px 14px}
+  section.overview .metric strong {font-size:1.1rem}
+  section.overview .chart {padding:12px}
+  .band {grid-template-columns:4.8em minmax(0,1fr) 5em 5em 7em;font-size:.8rem}
+  .chart p a {float:none;white-space:nowrap}
+  section.chapter figure.figure-topomap {max-width:min(320px,100%)}
+  section.chapter figure.figure-electrodes {max-width:min(600px,100%)}
+}
+@media screen and (max-width:760px) {
+  section.chapter figure.figure-flow .figure-desktop {display:none}
+  section.chapter figure.figure-flow .flow-mobile {
+    display:block;color:inherit;text-decoration:none;line-height:normal;
+  }
+}
+@media screen and (min-width:481px) and (max-width:760px) {
+  section.chapter figure.figure-flow .flow-node:nth-child(3n)::after {display:none}
+}
+@media screen and (max-width:480px) {
+  section.chapter figure.figure-flow .flow-mobile-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  section.chapter figure.figure-flow .flow-node:nth-child(2n)::after {display:none}
+}
+@media screen and (max-width:560px) {
+  .band {grid-template-columns:1fr 1fr 1fr 1.2fr;gap:4px;font-size:.8rem}
+  .tracks {grid-row:2;grid-column:1/-1}
+  .tracks i {height:4px}
+  .key div {display:none}
+  .key span,.key strong,.key b {font-size:.74rem}
+  .chart p {font-size:.76rem}
+  section.chapter .table-wrap:not(.wide) table {width:100%}
+  section.chapter .table-wrap:not(.wide) td {min-width:5em}
+  section.chapter figure.figure-topomap,
+  section.chapter figure.figure-electrodes {padding:8px}
+}
+@media print {
+  .chart p a,footer a {display:none}
+  .band {font-size:9pt;padding:4px 0}
+  section.chapter details,section.chapter .records .table-wrap,section.chapter .warnings ul {
+    max-height:none;overflow:visible;break-inside:auto;page-break-inside:auto}
+  section.chapter .warnings ul {columns:2;font-size:8pt}
+  section.chapter .records th {position:static}
+  section.chapter figure img {max-height:195mm;object-fit:contain}
+  section.chapter .table-wrap tbody td,section.chapter .table-wrap thead th {
+    font-size:8pt;white-space:normal;min-width:0;max-width:70mm;padding:3pt}
+  section.chapter .table-wrap.wide table {table-layout:fixed}
+  section.chapter .records table td {font-size:7.4pt}
+  section.chapter summary {break-after:avoid}
+  section.chapter figure.figure-topomap {max-width:260px}
+  section.chapter figure.figure-electrodes {max-width:520px}
+  section.chapter figure.figure-flow .flow-mobile {display:none !important}
+  section.chapter figure.figure-flow .figure-desktop {display:block !important}
+}

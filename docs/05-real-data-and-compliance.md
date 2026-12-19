@@ -1,4 +1,4 @@
-# 真实设备数据、标准与合规能力（v0.2）
+# 真实设备数据、标准与合规能力
 
 本文记录从“合成数据链路验证”推进到“可读取真实设备数据、可按行业规范出具报告”的实现边界。
 对应代码：`biosig/formats.py`、`biosig/capabilities/{advanced_artifact,spatial_advanced,clinical,
@@ -8,7 +8,7 @@ spectral_advanced,network_advanced,causal_advanced,emg_ecg_advanced,fusion_dl,ex
 
 ## 1. 依赖取舍（已冻结）
 
-**没有新增任何强制第三方依赖。**
+可选依赖按数据格式和分析任务安装。
 
 | 需求 | 选择 | 理由 |
 |---|---|---|
@@ -87,7 +87,7 @@ spectral_advanced,network_advanced,causal_advanced,emg_ecg_advanced,fusion_dl,ex
 
 ---
 
-## 3. 新增能力与插入位置（31 个）
+## 3. 能力与插入位置
 
 | 能力 ID | 模块 | 插入位置 | 说明 |
 |---|---|---|---|
@@ -124,7 +124,7 @@ spectral_advanced,network_advanced,causal_advanced,emg_ecg_advanced,fusion_dl,ex
 | `feature.hrv`（升级） | M9 | R 峰后 | Kubios 风格 RR 校正 |
 | `ml.train_eval`（升级） | M13 | 模型评估 | nested CV、Brier/ECE |
 
-> 共 31 个新增/升级能力；`biosig catalog` 当前列出 81 个能力（50 原始 + 31 新增/升级）。
+> 完整能力清单可通过 `biosig catalog` 查看。
 
 ---
 
@@ -191,13 +191,13 @@ T11 外部验证；T12 可解释性；T13 局限性/临床适用性。
 
 ---
 
-## 8. 架构约束保持
+## 8. 架构约束
 
 - M3 `MethodSelector` 仍是唯一 `AnalysisPlan` 构造者；
-- 新能力全部通过 `@register` 注册，实现 `validate/run`，走 `PlanBuilder` 端口/DAG/QC 校验；
-- 规则库不因本轮新增能力改变治理逻辑；`rules/active.json` 仍为 `2026.12.14.2`；
+- 能力通过 `@register` 注册，实现 `validate/run`，走 `PlanBuilder` 端口/DAG/QC 校验；
+- 规则库通过 `rules/active.json` 指定活动版本；
 - `qc.signal_quality` 仍是硬性首步；
-- 新能力默认 `optional` 或显式模板槽位，不会绕过 selector。
+- 本节能力通过可选步骤或显式的模板槽位编排。
 
 ---
 
@@ -247,10 +247,10 @@ python -m biosig rules verify-audit           # ok
 
 真实数据触发的最小修复：
 
-- `biosig/formats.py`：新增 `read_emg_workbook()`，映射 sheet/通道/采样率/单位和 DNM 元数据；兼容 `EMB_TA`/短记录；
+- `biosig/formats.py`：提供 `read_emg_workbook()`，映射 sheet/通道/采样率/单位和 DNM 元数据；兼容 `EMB_TA`/短记录；
 - `biosig/ingest.py`：`.xlsx` 分派；一个 workbook → 多个 `Signal`；
 - `biosig/orchestrator.py`：无 metadata hint 时使用 M0 模态作为识别 hint；
-- `biosig/intents.py`：有专用意图时不再附加 `generic.explore`；新增 `emg.cohort_risk`；
+- `biosig/intents.py`：有专用意图时不再附加 `generic.explore`；支持 `emg.cohort_risk`；
 - `biosig/planner.py`：EMG 趋势选任务主动肌；cohort 模型由 M3 追加 `ml.train_eval` 多输入聚合（不新增能力 ID）；
 - `biosig/capabilities/ml.py`：`cohort=true` 受试者级聚合 + 回归；回归模型 path/y_true；变参输入；
 - `biosig/capabilities/features.py`：EMG 特征附带 subject/task/signal_id；

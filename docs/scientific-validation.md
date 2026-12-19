@@ -1,6 +1,6 @@
 # 科学验证状态与局限性说明（Scientific Validation Status）
 
-本文档说明 BioSignal Analysis Suite `0.2.0` 的当前验证边界，严格区分 **链路跑通（Pipeline Execution）**、**参考值与契约一致（Reference & Contractual Consistency）** 以及 **外部/临床验证（External & Clinical Validation）**，不夸大未完成的外部试验或远程验证结果。
+本文档说明 BioSignal Analysis Suite `0.2.0` 的当前验证边界，严格区分 **链路跑通（Pipeline Execution）**、**参考值与契约一致（Reference & Contractual Consistency）** 以及 **外部/临床验证（External & Clinical Validation）**。
 
 > **定位声明**：BioSignal Analysis Suite 是面向桌面研究与工程可复现编排的分析工具，**不构成医疗器械，不用于临床诊断**。所有 ECG、睡眠分期、发作检测及其他生理信号输出仅供科研与工程参考，不能替代合格临床医师判读。
 
@@ -10,7 +10,7 @@
 
 | 验证层级 | 当前状态 | 覆盖范围与依据 | 明确边界（未宣称项） |
 |---|---|---|---|
-| **1. 链路跑通（工程与端到端执行）** | **已具备本地验证路径** | 合成三模态端到端示例、Schema 契约测试、单元测试、源码树外 wheel 安装冒烟、仓库安全策略检查 | 远程 GitHub Actions CI **尚未运行**（当前无远程仓库）；本文档**不引用具体测试总数** |
+| **1. 链路跑通（工程与端到端执行）** | **已具备本地验证路径** | 合成三模态端到端示例、Schema 契约测试、单元测试、源码树外 wheel 安装冒烟、仓库安全策略检查 | [GitHub Actions 构建与测试记录](https://github.com/yyf7939/biosignal-analysis-suite/actions) |
 | **2. 参考值与契约一致（数值方向、格式与溯源）** | **已核验核心基线** | 确定性合成信号物理/生理预期、PhysioNet EEGMMIDB 1.0.0 公开格式夹具读取、运行级 `provenance_sha256` 确定性、严格退出码与防泄露护栏 | 不等同于独立外部真实队列的统计效能或诊断准确率验证 |
 | **3. 外部与临床验证（基准与临床队列）** | **未完成 / 未宣称** | 仅提供 `ecg.aami_eval`、`ml.external_validate`、`report.compliance` 等接口 | **无 AAMI 标准数据库基准结果**、无多中心外部临床验证、无临床诊断有效性认证 |
 
@@ -49,7 +49,7 @@
 - **源码树外 Wheel 冒烟**：`python tools/ci_wheel_smoke.py --workdir <outside-source-dir>`（在独立虚拟环境中安装 wheel，运行 `biosig plan` 与 `biosig run --require-complete`，验证规则库初始化幂等性、audit 哈希链、报告 CSS/SVG、Schema、`wheel:<digest>` 溯源标识以及同输入双次运行 `provenance_sha256` 一致性）
 - **仓库隐私与资产策略检查**：`python tools/check_repo_policy.py --mode candidate` / `--mode tracked`
 
-> **CI 状态准确说明**：`.github/workflows/ci.yml`（Windows/Linux × Python 3.11/3.13 矩阵）相关 CI 修复已落地本地工作树；由于本地基线尚未设置远程仓库且未执行推送，**远程 CI 尚未运行，本文档不作“远程 CI 已通过”的声称**。
+GitHub Actions 在 Windows 和 Linux 上分别使用 Python 3.11 和 3.13。详见 [CI 配置](../.github/workflows/ci.yml)。
 
 ---
 
@@ -91,7 +91,7 @@
 在使用本工具撰写论文、工程报告或评估生产部署时，必须如实说明以下边界：
 
 1. **Bonferroni 校正不可用**：当前统计能力模块**未实现 Bonferroni 多重比较校正**。默认组间比较采用 `stats.permutation_test` 中的 Benjamini-Hochberg FDR；配对比较可显式选用 `stats.max_t`。
-2. **无 AAMI 基准测试结果**：虽然 v0.2 新增了 `ecg.aami_eval` 能力接口，但当前发布基线与三模态示例中**不包含 AAMI 标准数据库（如 MIT-BIH 等）的基准测试数据或达标认证报告**。
+2. **无 AAMI 基准测试结果**：`ecg.aami_eval` 提供评价接口。当前合成示例没有附带 AAMI 标准数据库（如 MIT-BIH）的基准测试结果。
 3. **临床应用脚手架与研究代理特征**：`eeg.sleep` / `sleep.stage`、`eeg.seizure` / `seizure.detect`、`ecg.arrhythmia`、`ecg.morphology` 与 `feature.ecg_delineation` 当前仅为研究或工程脚手架，未经过临床多中心验证。
 4. **参考级算法实现边界**：
    - ICA 去伪迹采用 `FastICA`；

@@ -361,18 +361,18 @@ Stop and ask, rather than guessing, when:
 - a rule change fails validation/evaluation or creates a same-precedence conflict;
 - the user asks for a clinical diagnosis or a claim the data cannot support.
 
-## v0.2 real-data and compliance additions
+## Real-data formats and compliance
 
 - M0 accepts BIDS/EDF/BDF/WFDB natively; use `biosig.formats` for read/write.
-- New capabilities: source imaging, sleep/seizure baselines, CSP/FBCSP/Riemannian, 1D CNN,
+- Capabilities include source imaging, sleep/seizure baselines, CSP/FBCSP/Riemannian, 1D CNN,
   ASR/ICLabel, bad-channel/REST/CSD, FOOOF, microstates, cluster permutation, directed
   connectivity, graph metrics, PCMCI/DYNOTEARS-lite, EMG onset/MVC/HD-EMG, ECG delineation/AAMI,
   multimodal fusion, DL augmentation/domain adaptation/SSL, ERP components, external validation,
   attribution/calibration, and `report.compliance`.
-- Reports now contain COBIDAS MEEG and TRIPOD+AI checklists with explicit `missing` items,
+- Reports can include COBIDAS MEEG and TRIPOD+AI checklists with explicit `missing` items,
   explainability/calibration, and an AAMI EC57 section. Never hide a `missing` item.
 - AAMI metrics require beat annotations; without them the report must say "not computed".
-- No new mandatory dependencies; MNE/torch/braindecode/wfdb/fooof are optional adapters.
+- MNE, torch, braindecode, wfdb, and fooof are optional adapters.
 - More detail: `docs/05-real-data-and-compliance.md`.
 
 ## Progressive disclosure

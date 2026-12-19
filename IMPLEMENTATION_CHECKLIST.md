@@ -54,7 +54,7 @@
 
 ## D. 依赖取舍（实施前冻结）
 
-- **必须引入**：无新增强制依赖。继续使用 `numpy/scipy/scikit-learn/matplotlib/PyYAML`。
+- **运行依赖**：`numpy/scipy/scikit-learn/matplotlib/PyYAML`。
 - **纯 Python 替代**：
   - EDF/BDF/WFDB/BIDS：`struct` + `json` + `csv` + `numpy`，不引入 MNE/wfdb；
   - 源成像：单球/均匀介质 lead field + 最小范数/sLORETA，不引入 MNE；
@@ -81,10 +81,10 @@ python -m biosig rules verify-audit
 ## F. 实施结果
 
 - 能力：31 个；`catalog` 81 个；
-- 测试：54/54（原始 12 不回归 + 新增 42）；
+- 测试入口：`python -m unittest discover -s tests -v`；
 - demo：42/42 success；报告含 COBIDAS/TRIPOD/可解释性/AAMI 章节；
 - 规则库：`2026.12.14.2`；`verify-audit` 通过；
-- 无新增强制第三方依赖。
+- 可选分析依赖见 `pyproject.toml`。
 
 已知限制（不是 deferred，能力已实现但为简化/近似）：
 

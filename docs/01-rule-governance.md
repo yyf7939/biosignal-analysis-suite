@@ -535,20 +535,18 @@ Orchestrator.run(plan)
 
 ---
 
-## 11. v0.2 新增能力的兼容性
+## 11. 能力编排与规则兼容性
 
-本轮新增/升级 31 个能力（`source.locate`、`sleep.stage`、`seizure.detect`、`ml.spatial_eval`、
+适用能力包括 `source.locate`、`sleep.stage`、`seizure.detect`、`ml.spatial_eval`、
 `dl.cnn`、`artifact.asr/iclabel`、`preprocess.bad_channels/rest/csd`、`feature.fooof/microstates/
 directed_connectivity/graph_metrics/emg_*/ecg_delineation/erp_components`、`stats.cluster_permutation/
 connectivity_test`、`causal.discovery`、`ecg.aami_eval`、`fusion.multimodal`、`dl.augment/domain_adapt/
 self_supervised`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance`，
-以及 `feature.hrv`/`ml.train_eval` 升级）。
+以及 `feature.hrv` 和 `ml.train_eval`。
 
-治理规则不变：
+治理规则
 
 - 规则引用的 capability 必须已在 `CapabilityRegistry` 注册（`RuleService.validate` 检查）；
-- 新能力同样只能通过模板/`require_step` 进入计划，不能由规则直接构造步骤；
+- 能力只能通过模板/`require_step` 进入计划，不能由规则直接构造步骤；
 - `qc.signal_quality` 仍是受保护能力；
-- 规则库版本、hash、审计链不受能力新增影响；运行仍 pin 版本。
-
-因此本轮没有修改规则语义，也没有绕过选择器。
+- 每次运行固定规则库版本，并保留规则哈希与审计链。

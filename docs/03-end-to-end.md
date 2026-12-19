@@ -161,7 +161,7 @@ python -c "import json; d=json.load(open('runs/demo/results.json',encoding='utf-
 
 ### 3.6 真实附件（EMG/dynamometry Excel）
 
-本附件实际是 30 个 `ID n.xlsx` + `Demographics.xlsx`，由新增的 M0 `.xlsx` reader 接入：
+本附件实际是 30 个 `ID n.xlsx` + `Demographics.xlsx`，由 M0 的 `.xlsx` 读取器接入：
 
 ```powershell
 # 单个受试者：4 个等长收缩任务 → QC/滤波/EMG 疲劳/趋势/报告

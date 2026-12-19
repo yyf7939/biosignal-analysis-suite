@@ -1,14 +1,12 @@
-# Contracts
+# 数据与模块契约
 
-All cross-module types live in `biosig/contracts.py`. A module may change its
-internals freely as long as it keeps its `CapabilitySpec` and returns the same
-types/ports.
+模块间共享的数据类型定义在 `biosig/contracts.py`。只要保持 `CapabilitySpec` 及输入、输出端口和数据类型不变，就可以调整模块内部实现。
 
-## Signal
+## 信号（Signal）
 
 ```python
 Signal(
-  data: np.ndarray,      # channels x samples, float64
+  data: np.ndarray,      # 通道 × 采样点，类型为 float64
   sfreq: float,
   ch_names: list[str],
   units: "uV" | "mV" | "V",
@@ -19,18 +17,18 @@ Signal(
 )
 ```
 
-Invariants:
+约束条件
 
-- `data.ndim == 2`;
-- `len(ch_names) == data.shape[0]`;
-- `sfreq > 0`;
-- units are explicit; no implicit conversion.
+- `data.ndim == 2`。
+- `len(ch_names) == data.shape[0]`。
+- `sfreq > 0`。
+- 必须显式标注单位。系统不会隐式转换单位。
 
-## Epochs
+## 试次分段（Epochs）
 
 ```python
 Epochs(
-  data: np.ndarray,      # n_epochs x channels x times
+  data: np.ndarray,      # 试次 × 通道 × 时间采样点
   times: np.ndarray,
   sfreq: float,
   ch_names: list[str],
@@ -41,23 +39,23 @@ Epochs(
 )
 ```
 
-## FeatureSet
+## 特征集（FeatureSet）
 
 ```python
 FeatureSet(
-  X: np.ndarray,          # n_samples x n_features
+  X: np.ndarray,          # 样本 × 特征
   feature_names: list[str],
   y: np.ndarray | None,
-  groups: np.ndarray | None,   # subject/group IDs for GroupKFold
+  groups: np.ndarray | None,   # 供 GroupKFold 使用的受试者或组别 ID
   sample_ids: list[str],
   modality: str,
   metadata: dict,
 )
 ```
 
-## Result types
+## 结果类型
 
-| Type | Fields |
+| 类型 | 字段 |
 |---|---|
 | `QualityReport` | metrics, bad_channels, flags, segments |
 | `SpectralResult` | freqs, psd, ch_names, method, band_power |
@@ -69,13 +67,13 @@ FeatureSet(
 | `Figure` | path, caption, kind |
 | `ReportResult` | markdown_path, html_path, title, sections |
 
-## Ports
+## 输入与输出端口
 
-`PortSpec.kind`:
+`PortSpec.kind` 的可选值
 
 `signal | epochs | features | quality | spectral | tfr | connectivity | causal | model | stats | figure | report | bundle | any`
 
-A capability declares:
+能力声明示例
 
 ```python
 CapabilitySpec(
@@ -94,7 +92,7 @@ CapabilitySpec(
 )
 ```
 
-## Plan
+## 分析计划
 
 ```json
 {
@@ -121,45 +119,34 @@ CapabilitySpec(
 }
 ```
 
-Input refs:
+输入引用格式
 
-- `source:<signal_id>` — original loaded signal;
-- `<step_id>.<port>` — output of a previous step.
+- `source:<signal_id>` 引用原始信号。
+- `<step_id>.<port>` 引用前序步骤的输出。
 
-Only the selector writes this structure. Authors do not hand-edit plans.
+分析计划由方法选择器生成。请通过请求、规则或模板调整计划，避免直接编辑生成的计划文件。
 
-## Manifest
+## 运行清单
 
-`manifest.json` includes:
+`manifest.json` 包含以下内容。
 
-- request, plan, steps (status/elapsed/error/warnings/metrics/outputs);
-- artifacts map;
-- `status` (`success`/`failed`);
-- `delivery_status` (`complete`/`partial`/`incomplete`) and `delivery_reasons`;
-- `outputs` (name → `step.port`);
-- environment (python/numpy/scipy/sklearn/matplotlib);
-- ruleset version/hash;
-- provenance and `provenance_sha256`;
-- notes.
+- 分析请求和计划，以及各步骤的状态、耗时、错误、警告、指标和输出。
+- 产物映射。
+- 执行状态 `status`，例如 `success`、`failed`。
+- 交付状态 `delivery_status`（`complete`、`partial`、`incomplete`）及原因 `delivery_reasons`。
+- 输出 `outputs`，记录名称与 `step.port` 的对应关系。
+- 运行环境，包括 Python、NumPy、SciPy、scikit-learn 和 Matplotlib。
+- 规则集版本及哈希。
+- 运行溯源信息及 `provenance_sha256`。
+- 备注。
 
-Step statuses: `pending | running | success | skipped | failed`.
+步骤状态包括 `pending`、`running`、`success`、`skipped`、`failed`。
 
-Large arrays are not embedded in these JSON documents. They live once under
-`blobs/<sha256>.npy`; a JSON value with `__array_ref__` carries the relative
-path, dtype, shape, size and SHA-256. `run_state.json` records the atomic step
-checkpoints and the data needed for `--resume`; it is not a substitute for
-`manifest.json`/`results.json` and must not be used to reconstruct outputs from
-summaries.
+大数组单独保存到 `blobs/<sha256>.npy`，相同内容只保存一份。JSON 中的 `__array_ref__` 记录相对路径、数据类型、形状、大小及 SHA-256。`run_state.json` 保存原子写入的检查点和 `--resume` 所需的信息。查看正式交付结果请读 `manifest.json` 和 `results.json`，不要从检查点摘要重建输出。
 
-`qc_record_index.json` is the complete per-record QC catalogue for paired/
-multi-record runs: full Welch freq/PSD and band-power refs, QC flags/metrics,
-electrode positions, pairing and source step IDs. `qc_figure_index.json` is a
-separate catalogue of optional per-record PSD/topomap files; the body
-`figure_index.json` never contains those QC files. Export it offline with
-`biosig qc-figures --from-run ... --out ... --mode all` (or default abnormal
-review mode).
+`qc_record_index.json` 是配对和多记录任务的逐记录质控索引，包含完整 Welch 频率轴、PSD 和频带功率引用，以及质控标记、指标、电极位置、配对信息和来源步骤 ID。可选的逐记录功率谱和电极地形图由 `qc_figure_index.json` 单独索引。正文的 `figure_index.json` 只列正文图。运行结束后可用 `biosig qc-figures --from-run ... --out ... --mode all` 导出完整质控图，省略 `--mode all` 时按异常记录复核模式导出。
 
-## Extending a capability
+## 扩展能力
 
 ```python
 from biosig.capabilities.util import BaseCapability
@@ -175,10 +162,9 @@ class MyFeature(BaseCapability):
         return ModuleResult(outputs={"features": fs})
 ```
 
-Then add it to a template or require it via a rule. No orchestrator changes.
+实现后，将该能力加入模板，或通过规则要求执行该能力。编排器无需改动。
 
-## Versioning
+## 版本管理
 
-- `CapabilitySpec.version` is semantic; the manifest records it.
-- Planning pins `ruleset_version/hash`; changing a capability implementation is a
-  code change, not a rule change, and must be reviewed/re-tested separately.
+- `CapabilitySpec.version` 使用语义化版本号，并写入运行清单。
+- 计划固定规则集版本及哈希 `ruleset_version/hash`。能力实现的改动按代码变更单独审查和复测。

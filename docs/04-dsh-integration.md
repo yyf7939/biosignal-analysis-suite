@@ -148,7 +148,7 @@ python -m biosig run --request <request.json> --require-complete
 
 ---
 
-### 4.4 v0.2 真实数据/合规能力
+### 4.4 真实数据与合规能力
 
 Agent 应知道以下新入口：
 

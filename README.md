@@ -150,7 +150,7 @@ python -m biosig qc-figures --from-run runs/<run_id> --out runs/<run_id>-qc-subj
 
 离线导出只读取已校验的 `qc_record_index.json` 和 `blobs/*.npy`，不重算信号、不打开原始输入；旧存档没有该索引时会明确报错。未使用配对模板的多记录请求仍保持原有正文选图逻辑。
 
-真实设备格式与合规能力（v0.2）：
+真实设备格式与合规能力
 
 ```bash
 # BIDS/EDF/BDF/WFDB 读取通过 M0 自动分派；目录/文件均可
@@ -214,7 +214,7 @@ python -m biosig catalog
 - **实验性 / 脚手架（Experimental / Scaffolding）**：`eeg.sleep` / `sleep.stage`、`eeg.seizure` / `seizure.detect`、`ecg.arrhythmia`、`ecg.morphology` 与 `feature.ecg_delineation` 仅为研究基线或脚手架。
 - **未实现 / 不可用（Unavailable）**：**Bonferroni 多重比较校正当前不可用**；**未附带 AAMI 标准数据库基准评测或临床验证结果**。
 
-### 3.2 v0.2 新增能力（31 个）
+### 3.2 分析与合规能力
 
 | 组 | 能力 ID | 说明 |
 |---|---|---|
@@ -227,7 +227,7 @@ python -m biosig catalog
 | EMG/ECG | `feature.emg_onset`、`feature.emg_mvc`、`feature.hd_emg`、`feature.ecg_delineation`、`ecg.aami_eval` | onset/MVC/HD-EMG、P/QRS/T 边界、AAMI 评价接口 |
 | 融合/解释/合规 | `fusion.multimodal`、`feature.erp_components`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance` | 多模态融合、ERP 成分、外部验证接口、归因、校准、COBIDAS/TRIPOD |
 
-依赖取舍：**未新增强制第三方依赖**。EDF/BDF/WFDB/BIDS、源成像、CSP、FOOOF、微状态、PCMCI/DYNOTEARS、AAMI 接口均为 `numpy/scipy/sklearn` 纯 Python 实现；`mne`、`torch`/`braindecode`、`openpyxl` 等保持可选适配器，不在默认环境强制安装。
+EDF/BDF/WFDB/BIDS、源成像、CSP、FOOOF、微状态、PCMCI/DYNOTEARS、AAMI 接口均为 `numpy/scipy/sklearn` 纯 Python 实现；`mne`、`torch`/`braindecode`、`openpyxl` 等保持可选适配器，不在默认环境强制安装。
 
 ---
 

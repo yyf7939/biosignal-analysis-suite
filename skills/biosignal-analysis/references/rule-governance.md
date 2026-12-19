@@ -1,17 +1,16 @@
-# Rule governance (skill reference)
+# 规则治理
 
-Full details: `docs/01-rule-governance.md`.
+完整说明见 `docs/01-rule-governance.md`。
 
-## Core invariant
+## 规则如何进入执行流程
 
 ```
 rule -> RuleEffectSet -> MethodSelector -> AnalysisPlan -> Orchestrator
 ```
 
-A rule cannot produce an `AnalysisPlan`, cannot skip the selector, and cannot
-remove `qc.signal_quality`.
+规则通过方法选择器影响计划。规则无权直接生成 `AnalysisPlan`、跳过选择器，或移除 `qc.signal_quality`。
 
-## Layout
+## 规则目录
 
 ```
 rules/
@@ -24,7 +23,7 @@ rules/
   benchmarks/cases.json
 ```
 
-## Rule fields (minimum)
+## 规则必需字段
 
 ```yaml
 rule_id: R-EEG-MI-SVM-001
@@ -44,15 +43,13 @@ provenance: {author: rule-curator}
 risk: medium
 ```
 
-## Allowed effects
+## 允许的规则效果
 
-`prefer_capability`, `avoid_capability`, `set_param`, `require_step`,
-`forbid_step`, `route_hint`, `add_qc_check`, `set_threshold`, `note`.
+`prefer_capability`、`avoid_capability`、`set_param`、`require_step`、`forbid_step`、`route_hint`、`add_qc_check`、`set_threshold`、`note`。
 
-Forbidden: `replace_pipeline`, `skip_selector`, `disable_qc`, `set_code`,
-`direct_plan`, `override_safety`, `write_file`.
+禁止的效果包括 `replace_pipeline`、`skip_selector`、`disable_qc`、`set_code`、`direct_plan`、`override_safety`、`write_file`。
 
-## Lifecycle
+## 规则生命周期
 
 ```
 draft → validated → evaluated → approved → shadow → canary → active
@@ -60,26 +57,25 @@ draft → validated → evaluated → approved → shadow → canary → active
 active → rollback(previous)
 ```
 
-- validate: schema/DSL/allowlist/capability/intent/supersedes/checksum.
-- evaluate: rule-level benchmark cases; no safety violations; accuracy ≥ baseline.
-- approve: 1 approver (low/medium), 2 (high); auto only if explicit low-risk policy.
-- shadow: evaluated but not applied.
-- canary: `sha256(run_id:salt) % 100 < percent`.
-- active: all runs; still pinned per run.
+- 校验（`validate`）检查 Schema、规则语法、允许列表、能力、意图、`supersedes` 和校验值。
+- 评估（`evaluate`）运行规则级基准用例。不得违反安全约束，准确率须达到基线。
+- 审批（`approve`）低风险和中风险由一人审批，高风险由两人审批。自动审批仅在明确的低风险策略下可用。
+- 影子阶段（`shadow`）运行评估，规则暂不应用。
+- 灰度阶段（`canary`）按 `sha256(run_id:salt) % 100 < percent` 选取运行。
+- 正式启用（`active`）应用于所有符合条件的运行，每次运行仍固定规则版本。
 
-## Conflict priority
+## 冲突的判定顺序
 
-1. hard safety constraint
-2. user explicit constraint
-3. evidence level (A>B>C>D)
-4. specificity (condition count)
-5. priority
-6. created_at
+1. 安全硬约束。
+2. 用户明确设定的约束。
+3. 证据等级（A > B > C > D）。
+4. 适用条件的具体程度（条件数量）。
+5. 优先级。
+6. 创建时间 `created_at`。
 
-Same precedence contradiction → apply **neither**, write
-`rules/conflicts/*.json`, set `needs_review`.
+同级规则互相矛盾时，冲突规则均不应用。将冲突写入 `rules/conflicts/*.json`，并标记 `needs_review`。
 
-## Commands
+## 规则命令
 
 ```powershell
 python -m biosig rules propose  --file examples/rule_proposal.yaml --proposer rule-curator --rationale "..."
@@ -94,20 +90,18 @@ python -m biosig rules diff     --from A --to B
 python -m biosig rules verify-audit
 ```
 
-## Forbidden operations for agents
+## 禁止的操作
 
-- Editing `active.json` or version `rules.yaml` directly.
-- Writing rule versions with a custom script.
-- Forcing activation after a failed evaluation.
-- Hiding conflicts or `needs_review`.
-- Using rules to change code or write files.
+- 直接编辑 `active.json` 或版本目录里的 `rules.yaml`。
+- 用自定义脚本写入规则版本。
+- 评估失败后强制激活规则。
+- 隐藏规则冲突或 `needs_review` 标记。
+- 通过规则修改代码或写文件。
 
-## Audit
+## 审计
 
-`audit/audit.jsonl` is hash-chained (`prev_hash` + `hash`). `verify-audit`
-recomputes the chain. Any edit/deletion/insertion fails.
+`audit/audit.jsonl` 使用 `prev_hash` 和 `hash` 将条目串成哈希链。`verify-audit` 重新计算并核对整条链，编辑、删除或插入条目均会导致校验失败。
 
-## Rollback
+## 回滚
 
-Rollback only moves `active.json` to a previous version. New versions remain for
-forensics. Runs already started keep their pinned version in `manifest.json`.
+回滚将 `active.json` 指向较早的版本，保留其他版本供审查。已经开始的运行继续使用其 `manifest.json` 中固定的规则版本。

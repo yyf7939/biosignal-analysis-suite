@@ -4,8 +4,8 @@
 日期：2026-12-14  
 目标运行平台：DeepSeek Harness（DSH）skill/agent  
 对应实现：`biosignal-analysis-suite/`（Python 3.11+，DSH skill 入口在 `skills/biosignal-analysis/`）  
-能力数量：81（原始 50 + 本轮新增/升级 31）  
-测试：54（原始 12 + 新增 42）  
+能力目录：`biosig catalog`\
+测试入口：`python -m unittest discover -s tests -v`\
 适用范围：EEG、EMG、ECG 的科研/工程分析；不用于临床诊断。
 
 ---
@@ -108,11 +108,11 @@
 | stats | `stats.permutation_test` `.trend` `.describe` `.correlation` |
 | viz | `viz.timeseries` `.psd` `.topomap` `.connectivity` `.causal` `.confusion` `.feature_importance` `.feature_scatter` `.fatigue` `.hrv` `.tfr` |
 | report | `bundle.collect` `report.export` `report.compliance` |
-| v0.2 新增 | `source.locate`；`sleep.stage`；`seizure.detect`；`artifact.asr` `.iclabel`；`preprocess.bad_channels` `.rest` `.csd`；`feature.fooof` `.microstates` `.directed_connectivity` `.graph_metrics` `.emg_onset` `.emg_mvc` `.hd_emg` `.ecg_delineation` `.erp_components`；`stats.cluster_permutation` `.connectivity_test`；`causal.discovery`；`ecg.aami_eval`；`ml.spatial_eval` `.external_validate`；`dl.cnn` `.augment` `.domain_adapt` `.self_supervised`；`fusion.multimodal`；`explain.attribution`；`viz.calibration` |
+| 按需分析 | `source.locate`；`sleep.stage`；`seizure.detect`；`artifact.asr` `.iclabel`；`preprocess.bad_channels` `.rest` `.csd`；`feature.fooof` `.microstates` `.directed_connectivity` `.graph_metrics` `.emg_onset` `.emg_mvc` `.hd_emg` `.ecg_delineation` `.erp_components`；`stats.cluster_permutation` `.connectivity_test`；`causal.discovery`；`ecg.aami_eval`；`ml.spatial_eval` `.external_validate`；`dl.cnn` `.augment` `.domain_adapt` `.self_supervised`；`fusion.multimodal`；`explain.attribution`；`viz.calibration` |
 
 > 查看运行时目录：`python -m biosig catalog`。
 
-### 1.3 v0.2 新增/升级能力（31 个）
+### 1.3 按需分析与合规能力
 
 | 组 | 能力 | 所属模块 | 插入位置 |
 |---|---|---|---|
@@ -126,7 +126,7 @@
 | 融合/解释/合规 | `fusion.multimodal`、`feature.erp_components`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance` | M4/M9/M13/M14/M16/M17 | 模型后/报告前 |
 | 升级 | `feature.hrv`（Kubios 风格 RR 校正）、`ml.train_eval`（nested CV、Brier/ECE） | M9/M13 | 原位置 |
 
-依赖取舍见 `docs/05-real-data-and-compliance.md`：本轮**不新增强制第三方依赖**，全部为
+依赖取舍见 `docs/05-real-data-and-compliance.md`：表中方法采用
 numpy/scipy/sklearn 实现；MNE/torch/braindecode/wfdb/fooof 保持可替换适配器。
 
 ---
@@ -734,9 +734,9 @@ line_noise_ratio
 | 产物/事件日志 | 失败定位、缓存、审计、复现 | 横切 |
 | 安全/免责声明 | ECG/EEG 自动结果可能被误读为诊断 | 报告与 skill 边界 |
 
-### 5.5 v0.2 真实数据/合规扩展
+### 5.5 真实数据与合规流程
 
-在原有 5.3 模板基础上，本轮新增/升级 31 个能力，并把它们接入 M0/M5/M7/M9/M12/M13/M14/M15/M16/M17：
+真实数据与合规模板涉及 M0、M5、M7、M9、M12、M13、M14、M15、M16 和 M17。
 
 - **M0**：BIDS/EDF/EDF+/BDF/WFDB 读写；通道类型/单位/采样率/事件映射到 `SignalRecord`/`LoadedDataset`；
 - **M5**：坏道插值、REST、CSD；
@@ -1218,7 +1218,7 @@ def _load_edf(path, record):
 
 | 验收要求 | 交付物 | 证据 |
 |---|---|---|
-| 覆盖全部指定模块 | M1-M4、M5-M14、M18 | 第 1 节表；`biosig/capabilities` 81 个能力（50 原始 + 31 新增/升级） |
+| 覆盖全部指定模块 | M1-M4、M5-M14、M18 | 第 1 节表；能力可通过 `biosig catalog` 查询 |
 | 覆盖补充项 | QC、伪迹、分段、特征、统计、可视化、报告、接入 | 第 1/5 节；`qc/artifact/epoch/feature/stats/viz/report` |
 | 每个模块输入输出无歧义 | 第 3/4 节 + JSON Schema + 代码 dataclass | `schemas/*.json`、`contracts.py` |
 | 一次示例看出完整调用路径 | 第 7 节 + `runs/demo/manifest.json` | 42 步实际运行、指标、图、报告 |
@@ -1258,7 +1258,7 @@ def _load_edf(path, record):
 | `biosig/rules/store.py` | 版本化规则库/锁/审计 |
 | `biosig/rules/engine.py` | 规则评估/冲突/灰度 |
 | `biosig/rules/governance.py` | 提案/校验/评估/审批/激活 |
-| `biosig/capabilities/*.py` | 81 个能力（含 v0.2 新增/升级） |
+| `biosig/capabilities/*.py` | 分析能力实现 |
 | `rules/benchmarks/cases.json` | 规则回归用例 |
 | `schemas/*.json` | 外部契约 |
 | `skills/biosignal-analysis/SKILL.md` | DSH 技能入口 |

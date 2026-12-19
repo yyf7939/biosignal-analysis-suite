@@ -87,7 +87,7 @@
 
 ## 6. 配置项
 
-`ml.train_eval` 的新增/相关参数：
+`ml.train_eval` 的相关参数：
 
 | 参数 | 说明 |
 |---|---|
@@ -117,7 +117,7 @@ python -m unittest discover -s tests -v
 python -m biosig catalog
 ```
 
-新增测试覆盖：
+测试覆盖
 
 - 分类自动判定 + 9 个分类算法 + 1 个不适用；
 - 回归自动判定 + 7 个回归算法 + 3 个不适用；

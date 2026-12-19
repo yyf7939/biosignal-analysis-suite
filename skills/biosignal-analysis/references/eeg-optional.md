@@ -1,13 +1,6 @@
-# Optional EEG analyses
+# 可选 EEG 分析
 
-These four analyses are **never enabled by ordinary natural language**.  They
-run only when the request explicitly contains
-`metadata.eeg_optional.<name>` with the fields below.  If a valid configuration
-is requested but its data are unavailable, the run must still produce a report
-with an explicit under-delivery section and `--require-complete` must exit 2.
-Malformed configuration is a planning/usage error (CLI exit 1), not a
-fabricated result; valid configuration with insufficient data produces a
-report and strict exit 2.
+四项方法通过 `metadata.eeg_optional.<name>` 显式选用。仅在自然语言中提到方法名不会自动启用。配置无效时，计划或命令行检查失败并返回 `1`。配置有效但输入不足时，仍会生成报告并列明未交付原因，`--require-complete` 返回 `2`。
 
 ```json
 {
@@ -34,75 +27,37 @@ report and strict exit 2.
 
 ## `itpc`
 
-- Requires real event-locked epochs with condition labels.  Fixed-window
-  epochs (no labels, `window_s` without `tmin/tmax`) are rejected.
-- `freqs_hz` is explicit and strictly increasing below Nyquist; `n_cycles`
-  defaults to 5 and `n_resamples` to 100.
-- `epoch_tmin_s`/`epoch_tmax_s` are optional; without them the planner reuses
-  the already-registered `metadata.epoch` configuration or the standard event
-  epoching window.
-- One condition with at least two valid trials is reported descriptively.
-  Multiple conditions are balanced to the smallest valid trial count.  Each
-  condition gets an independent RNG stream derived from `ctx.seed`.
-- The report shows the selected epoch/frequency range, per-condition total /
-  valid / sampled trials, the actual upstream epoch baseline, the
-  ITPC/ERP/power references, and the 3-sigma Morlet edge rule.  Only samples
-  inside the valid mask are interpreted; the two 3-sigma edge bands are not.
-  ERP is the mean of the actual input epochs and retains the upstream epoch
-  baseline (no additional correction); Morlet power has no additional
-  time-frequency baseline normalization.  There are no p-values or condition
-  inference.
-- When at least one condition is displayable, the report adds one deterministic
-  three-panel view from the persisted arrays: ITPC, ERP and unnormalized
-  Morlet power at one channel and one requested-frequency grid point.  The
-  channel is Cz when present, otherwise the first channel with displayable
-  data; the frequency is the requested median mapped to an actual grid point.
-  The choice does not depend on effect size.
-- Full arrays are persisted through the normal artifact/blob layer; the report
-  contains only compact tables.
+- 需要真实事件锁定的试次及条件标签。没有标签且仅使用 `window_s` 的固定滑窗（没有 `tmin/tmax`）不能代替事件试次。
+- 必须显式指定 `freqs_hz`。频率严格递增，且低于奈奎斯特频率。`n_cycles` 默认为 5，`n_resamples` 默认为 100。
+- `epoch_tmin_s` 和 `epoch_tmax_s` 可选。省略时，计划器复用已登记的 `metadata.epoch`，或使用标准事件分段窗口。
+- 单条件至少有两个有效试次，结果用于描述。多条件按最少的有效试次数平衡样本，每个条件使用由 `ctx.seed` 派生的独立随机数流。
+- 报告列出实际试次和频率范围、各条件的总试次／有效试次／抽样试次、上游实际使用的基线、ITPC／ERP／功率解释及 Morlet 的 3σ 边缘规则。解释限定在有效掩膜之内，两端 3σ 边缘内的数据不作解读。
+- ERP 是实际输入试次的均值，保留上游已有的基线校正。Morlet 功率不额外做时频基线归一化。本方法不输出 p 值或条件差异推断。
+- 至少一个条件可展示时，报告从保存的数组中生成一张三联图，展示同一通道和同一频率点的 ITPC、ERP 及未经时频基线归一化的 Morlet 功率。优先选择 Cz，否则使用首个有可展示数据的通道。以所请求频率的中位数映射到实际计算网格，选择不取决于效应大小。
+- 完整数组通过常规产物机制保存，报告仅显示摘要表。
 
 ## `dfa`
 
-- The planner inserts an explicit `filter.bandpass` with `band_hz`, then
-  `tf.hilbert`, then `feature.dfa`; `feature.dfa` never filters or re-derives
-  the envelope.
-- `scales_s` must be strictly increasing; each scale needs at least two
-  non-overlapping windows for a fit.  The report lists the actual band,
-  usable scales, per-channel alpha/R², scale samples and window counts.
-- No p-values, causality or clinical interpretation.
+- 计划器依次插入使用 `band_hz` 的 `filter.bandpass`、`tf.hilbert` 和 `feature.dfa`。`feature.dfa` 接收上游包络，避免重复滤波或重新提取包络。
+- `scales_s` 必须严格递增。参与拟合的每个尺度至少需要两个无重叠窗口。报告列出实际频带、可用尺度、每通道的 α 和 R²、各尺度对应的采样点数及窗口数。
+- 结果用于描述，不提供 p 值、因果解释或临床解释。
 
 ## `multitaper`
 
-- Explicitly replaces the request's static `tf.welch` steps with
-  `tf.multitaper` on the same spectral port.  Existing PSD/QC/report consumers
-  reuse that port; the report labels the actual method and never calls DPSS
-  "Welch".
-- `dpss` is accepted as an alias for the `multitaper` key; do not specify both.
-- `nw` default 3, `k` default 5, optional `nperseg`.  The report shows the
-  effective nperseg, sampling rate, NW/K, frequency range and units.
-- For a paired request the planner uses one sampling rate and one effective
-  window length for all spectra.  If the records cannot share a frequency
-  axis, it refuses to substitute DPSS rather than comparing inconsistent
-  spectra.
+- 显式选用时，请求中的静态 `tf.welch` 步骤替换为 `tf.multitaper`，沿用原频谱端口。现有 PSD、质控和报告继续读取该端口，报告将估计方法标为 DPSS。
+- `dpss` 可作为 `multitaper` 的别名，同一请求只填写其一。
+- `nw` 默认 3，`k` 默认 5，`nperseg` 可选。报告显示实际段长、采样率、NW/K、频率范围和单位。
+- 配对分析的两种条件使用一致的采样率与实际窗口长度。无法建立共同频率轴时，计划器拒绝替换为 DPSS。
 
 ## `max_t`
 
-- `stats.max_t` consumes the bundle of actual `SpectralResult` values; it does
-  not fabricate spectra.  `contrast`, `bands` and `n_permutations` are
-  explicit.
-- Each signal must carry `metadata.subject_id` and `metadata.task`; the two
-  contrast task labels must identify one independent EEG record per subject
-  and task.  At least two complete pairs are required.
-- The report shows the contrast, band family, pair table, exact/Monte Carlo
-  method, actual t, raw p, max-T adjusted p, effect, effect size and pair
-  count.
-- Effects and t statistics are displayed as **target − baseline**; the
-  contrast row is not printed in the request's `[baseline, target]` order.
-- The default `paired_spectral` section remains descriptive (mean/SD and
-  **心算−背景** difference) and is explicitly separated from the
-  inferential max-T section.
+- `stats.max_t` 从已产出的 `SpectralResult` 中读取实际频谱结果。必须显式指定 `contrast`、`bands` 和 `n_permutations`。
+- 每条信号必须带有 `metadata.subject_id` 和 `metadata.task`。两个对比条件下，每位受试者每个条件须恰有一条独立的 EEG 记录。至少需要两个完整配对。
+- 报告展示对比、频带检验族、配对表、穷举或蒙特卡洛方法、实际 t 值、原始 p 值、max-T 校正 p 值、效应、效应量及配对数。
+- 效应与 t 统计量按**目标条件减基线条件**的方向报告。请求的 `[baseline, target]` 排列用于配置。
+- 默认 `paired_spectral` 节单独报告描述统计，包括均值、标准差和**心算减背景**的差值。max-T 推断在独立章节展示。
 
-## Verification
+## 验证命令
 
 ```powershell
 python -m unittest -v tests.test_eeg_optional_tf tests.test_eeg_optional_stats
@@ -111,7 +66,7 @@ python -m biosig plan --request examples/eeg_optional_request.json --json
 python -m biosig run --request examples/eeg_optional_request.json `
   --out runs/eeg_optional_example --require-complete
 
-# Reproducible paired max-T request (generates its own NPZ inputs)
+# 可复现的配对 max-T 请求，脚本会生成 NPZ 输入
 python examples/eeg_optional_paired_demo.py --out runs/eeg_optional_paired_demo --force
 python -m biosig run --request runs/eeg_optional_paired_demo/request.json `
   --out runs/eeg_optional_paired_demo/run --require-complete

@@ -37,7 +37,7 @@
 - 基线窗通常宜避开滤波起始、刺激后样本和大幅瞬态；0 点样本是否保留应结合事件时序说明，不能仅凭“零相位”就认为边缘安全。
 
 **项目边界**
-- `filter.bandpass`：Butterworth SOS；`l_freq > 0`；`h_freq <= 0.98 × Nyquist`；`order` 1–8，默认 4；`sosfiltfilt`，`padlen = min(n_samples - 1, 3 × (2 × n_sections + 1))`；`padlen <= 0` 时回退 `sosfilt`，该回退没有单独 warning；少于 50 点有边缘 warning。
+- `filter.bandpass`：Butterworth SOS；`l_freq > 0`；`h_freq <= 0.98 × Nyquist`；`order` 1–8，默认 4；`sosfiltfilt`，`padlen = min(n_samples - 1, 3 × (2 × n_sections + 1))`；`padlen <= 0` 时回退 `sosfilt`，该回退没有单独的警告；少于 50 点会提示边缘风险。
 - `filter.notch`：`freq` 45–65 Hz、`q` 5–100（默认 30）；`>= 0.95 × Nyquist` 拒绝；使用 `filtfilt` 并限制 `padlen`。
 - EEG planner 默认 `0.5–45 Hz`（低通另受 `0.45 × fs` 限制），随后 50/60 Hz 陷波（若低于 `0.85 × Nyquist`）、平均参考、ICA/回归。实际以计划中的 step params 为准。
 
@@ -235,7 +235,7 @@ N 奇：rfft 长度 N//2+1（即 (N+1)/2），无 Nyquist
 - `stats.connectivity_test`：pair 级 p 值没有跨 pair FDR，不是默认连接模板步骤。
 - **max-t 最大统计量校正尚待集成验证**，不登记为可用能力或默认校正。
 
-**依据**：FieldTrip cluster FAQ（P0）；Maris & Oostenveld (2007)；Sassenhagen & Draschkow (2019)；Nichols & Holmes (2002)；Benjamini & Hochberg (1995)。
+**依据**：FieldTrip 聚类检验常见问题（P0）；Maris & Oostenveld (2007)；Sassenhagen & Draschkow (2019)；Nichols & Holmes (2002)；Benjamini & Hochberg (1995)。
 
 ---
 

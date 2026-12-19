@@ -1,87 +1,87 @@
-# Troubleshooting
+# 故障排查
 
-## CLI / environment
+## 命令行与运行环境
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `No module named biosig` | not in repo root / not installed | `cd biosignal-analysis-suite` or `pip install -e .` |
-| `ModuleNotFoundError: scipy/sklearn` | deps missing | install `requirements.txt` |
-| `biosig` not found | package not installed | `python -m biosig ...` from repo root |
-| PowerShell JSON redirection unreadable | UTF-16 BOM from `>` | use `--json` and read stdout, or `Out-File -Encoding utf8` |
-| Chinese mojibake in console | console encoding | files are UTF-8; open HTML in browser/VS Code |
+| `No module named biosig` | 未在仓库根目录执行，或尚未安装 | 执行 `cd biosignal-analysis-suite` 进入仓库，或执行 `pip install -e .` |
+| `ModuleNotFoundError: scipy/sklearn` | 缺少依赖 | 安装 `requirements.txt` 中的依赖 |
+| 找不到 `biosig` 命令 | 软件包未安装 | 在仓库根目录使用 `python -m biosig ...` |
+| PowerShell 重定向得到的 JSON 无法读取 | `>` 写出了带 BOM 的 UTF-16 文件 | 直接读取 `--json` 的标准输出，或使用 `Out-File -Encoding utf8` |
+| 终端内中文乱码 | 控制台编码不匹配 | 文件采用 UTF-8，用浏览器或 VS Code 查看 HTML |
 
-## Ingest
+## 数据读取
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `signal file not found` | relative path resolved from request dir | use absolute or correct relative path |
-| `missing sfreq` | `.npy`/`.csv` without sidecar/time column | provide `sfreq` in request |
-| `channel count mismatch` | data orientation/header | ensure `data` is channels×samples or provide `ch_names` |
-| events not found | `.npz` lacks events / request events empty | add `events` JSON or use `epoch.fixed` |
-| only first channel loaded | CSV header parsing | check delimiter/header; use `.npz` for multichannel |
+| `signal file not found` | 相对路径以请求文件所在目录为起点 | 使用正确的相对路径或绝对路径 |
+| `missing sfreq` | `.npy` 或 `.csv` 缺少采样率侧车文件或时间列 | 在请求中填写 `sfreq` |
+| `channel count mismatch` | 数组方向或列标题不匹配 | 检查 `data` 是否为通道 × 样本，或补充 `ch_names` |
+| 找不到事件 | `.npz` 无事件且请求未填写事件 | 补充 `events`，或在设计允许时使用 `epoch.fixed` |
+| 只加载了第一个通道 | CSV 表头解析问题 | 核对分隔符和表头，多通道也可改用 `.npz` |
 
-## Identification
+## 模态识别
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `UNKNOWN` / low confidence | generic channel names, short signal | set `modality_hint`; add channels; inspect evidence |
-| EEG labeled EMG | high-frequency noise dominates | 50 Hz notch / inspect channel names / hint |
-| ECG labeled EEG | poor QRS/noisy lead | check lead/polarity; set hint |
-| hint conflict | user hint vs evidence | review `conflicts`; ask user |
-| mixed groups | PSG-like recording | split by channel group or select channels |
+| `UNKNOWN` 或置信度偏低 | 通道名太通用、信号太短 | 填写 `modality_hint`、补充通道并复查识别依据 |
+| EEG 被识别为 EMG | 高频噪声占主导 | 根据实际工频考虑陷波，核查通道名及模态提示 |
+| ECG 被识别为 EEG | QRS 不清晰或导联噪声高 | 核查导联和极性，补充模态提示 |
+| 模态提示冲突 | 用户提示与数据证据不一致 | 查看 `conflicts` 并向用户确认 |
+| 出现多个通道组 | 记录可能混合了多个模态，例如多导睡眠记录 | 按通道组拆分或选择目标通道 |
 
-## Planning
+## 计划编排
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `PlanError: qc.signal_quality must be present` | template/rule removed QC | fix rule; QC is protected |
-| `required slot not found` | rule requires a capability template lacks | add template slot or adjust rule |
-| no report step | no terminal results | check plan warnings; add viz/stats |
-| plan empty | no signals/intents resolved | check request/identification |
-| too many steps | multiple intents/genetic fallback | narrow goal or `intent_hints` |
-| rule not applied | shadow/canary | `rules list`, `active.json` stage/percent |
+| `PlanError: qc.signal_quality must be present` | 模板或规则移除了质控 | 修正规则，保留受保护的质控步骤 |
+| `required slot not found` | 规则需要的能力在模板里没有对应位置 | 补充模板位置或调整规则 |
+| 没有报告步骤 | 缺少能交付的最终产物 | 查看计划警告并补齐相应图表或统计步骤 |
+| 计划为空 | 未解析出信号或分析意图 | 检查请求和识别输出 |
+| 步骤过多 | 多个意图同时生效或采用通用回退流程 | 收窄目标或填写 `intent_hints` |
+| 规则未应用 | 规则处于影子或灰度阶段 | 查看 `rules list` 和 `active.json` 中的阶段与比例 |
 
-## Execution
+## 分析执行
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `artifact not found` | upstream step failed/skipped | inspect manifest `steps[*].error`; fix upstream |
-| ICA skipped | <3 channels / rank deficiency / no convergence | expected; regression/passthrough |
-| `no events` | supervised branch without events | add events or use unsupervised branch |
-| `R-peak detection found only N peaks` | bad ECG/polarity/lead | inspect waveform; adjust lead/filter |
-| all epochs rejected | threshold too tight | increase `reject_uv`; inspect artifacts |
-| ML skipped | labels missing/one class/too few samples | add labels; reduce CV; use unsupervised |
-| DL skipped | torch missing/too few samples | use `mlp_sklearn`; install torch |
-| HRV skipped | <5 RR intervals | longer recording/cleaner ECG |
-| Granger skipped | <2 channels/too short | select 2+ channels/longer epochs |
-| figure skipped | no standard 10-20 positions | provide montage; skip topomap |
-| status failed but many success | one required step failed | inspect first failed step; fix and rerun |
+| `artifact not found` | 上游步骤失败或被跳过 | 查看运行清单的 `steps[*].error` 并修复上游步骤 |
+| ICA 被跳过 | 不足 3 个通道、矩阵秩不足或未收敛 | 核查原因，考虑回归或保留输入 |
+| `no events` | 分支需要事件，但输入未提供 | 补充事件，或按设计改用无需事件的分支 |
+| `R-peak detection found only N peaks` | ECG 质量、极性或导联有问题 | 查看波形，核查导联和滤波 |
+| 所有试次都被剔除 | 阈值过严或伪迹过多 | 复查伪迹和 `reject_uv`，有依据时调整阈值 |
+| 跳过机器学习 | 标签缺失、只有一个类别或样本太少 | 补充标签、调整交叉验证折数或使用无监督方法 |
+| 跳过深度学习 | 缺少 torch 或样本不足 | 使用 `mlp_sklearn` 基线，或按需安装 torch |
+| 跳过 HRV | RR 间期不足 5 个 | 提供更长或更干净的 ECG |
+| 跳过 Granger | 通道不足 2 个或时间太短 | 选择至少 2 个通道并检查试次时长 |
+| 跳过地形图 | 缺少标准 10–20 电极位置 | 提供电极布局，或省略地形图 |
+| 多个步骤成功但总状态为失败 | 至少一个必需步骤失败 | 查看首个失败步骤，修复后再运行 |
 
-## Rules
+## 规则库
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| `RuleValidationError: forbidden effect` | effect not allowlisted | use allowed effect |
-| `protected capability cannot be removed` | forbid/avoid QC | remove effect; QC is mandatory |
-| `rule_id already exists` | revision without supersedes | set `supersedes: <same id>` |
-| `checksum mismatch` | file edited outside store | restore version or create new proposal |
-| `rule store is locked` | stale lock/other process | wait; remove stale `.lock` only after verifying no writer |
-| evaluation failed | benchmark regression/safety | inspect details; fix rule/cases |
-| same-precedence conflict | two contradictory rules | retire/reprioritize one |
-| activation CAS failed | concurrent activation | reload active version; retry |
-| `verify-audit` fails | audit tampered | restore from backup; investigate |
+| `RuleValidationError: forbidden effect` | 效果不在允许列表中 | 使用允许的效果 |
+| `protected capability cannot be removed` | 规则禁止或避开了质控 | 去掉该效果，保留必需质控 |
+| `rule_id already exists` | 修订时未声明继承 | 用 `supersedes: <same id>` 指向原规则 |
+| `checksum mismatch` | 文件在规则库之外被改动 | 恢复原版本或新建提案 |
+| `rule store is locked` | 有其他进程或残留锁 | 先等待，确认没有写入进程后才考虑清除残留 `.lock` |
+| 评估失败 | 基准性能退化或触发安全约束 | 查看细节并修正规则或用例 |
+| 同级规则冲突 | 两条同级规则相互矛盾 | 停用其中一条或调整优先级 |
+| 激活时 CAS 失败 | 并发激活导致版本变更 | 重新读取活动版本后重试 |
+| `verify-audit` 失败 | 审计链出现不一致 | 从备份恢复并追查原因 |
 
-## Reports
+## 报告
 
-| Symptom | Cause | Fix |
+| 现象 | 原因 | 处理 |
 |---|---|---|
-| report has no figures | viz steps skipped/failed | inspect manifest; add/fix viz |
-| report missing stats | no StatsResult in bundle | add stats step/check inputs |
-| durations blank | older QC report | current QC includes duration; rerun |
-| HTML images broken | relative path moved | keep `report.html` and `figures/` together |
-| Chinese glyph warning | no CJK font | install Microsoft YaHei/Noto Sans CJK; figures still generated |
+| 报告没有图 | 绘图步骤被跳过或失败 | 查看运行清单中的绘图步骤 |
+| 报告没有统计 | 汇总结果中缺少 `StatsResult` | 检查统计步骤及输入 |
+| 时长字段为空 | 质控结果来自较早的实现 | 用包含时长字段的质控步骤重新执行 |
+| HTML 中图片无法显示 | 移动文件后相对路径失效 | 将 `report.html` 与 `figures/` 放在原有相对位置 |
+| 提示缺少中文字形 | 没有 CJK 字体 | 可安装 Microsoft YaHei 或 Noto Sans CJK。绘图仍会生成文件 |
 
-## Getting more detail
+## 查看更多诊断信息
 
 ```powershell
 python -m biosig plan --request <req> --json

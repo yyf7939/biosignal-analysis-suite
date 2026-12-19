@@ -4,12 +4,12 @@
 
 ---
 
-## [0.2.0] - 发布基线
+## [0.2.0] - 首个公开版本
 
-### 新增能力与格式支持
+### 分析能力与格式支持
 
-- **多格式真实生理信号读写（M0）**：新增 `biosig.formats` 下的 `read_edf` / `write_edf`、`read_bdf` / `write_bdf`、`read_wfdb` / `write_wfdb`、`read_bids` / `write_bids`，支持 BIDS 目录及侧车文件、EDF/EDF+、BDF 与 WFDB `.hea/.dat`（`.atr` 标注为 best-effort 解析）；不新增强制第三方依赖。
-- **31 项 v0.2 新增分析与合规能力**：
+- **多格式真实生理信号读写（M0）**：`biosig.formats` 提供 `read_edf` / `write_edf`、`read_bdf` / `write_bdf`、`read_wfdb` / `write_wfdb`、`read_bids` / `write_bids`，支持 BIDS 目录及侧车文件、EDF/EDF+、BDF 与 WFDB `.hea/.dat`（`.atr` 标注为 best-effort 解析）。
+- **分析与合规能力**：
   - 源空间与空间预处理：`source.locate`、`preprocess.bad_channels`、`preprocess.rest`、`preprocess.csd`
   - 临床研究脚手架：`sleep.stage`、`seizure.detect`（仅限规则基线/候选检测脚手架）
   - 解码与深度学习：`ml.spatial_eval`（CSP/FBCSP/Riemannian）、`dl.cnn`（纯 numpy 1D CNN）、`dl.augment`、`dl.domain_adapt`、`dl.self_supervised`
@@ -18,7 +18,7 @@
   - EMG / ECG 专用特征与评价接口：`feature.emg_onset`、`feature.emg_mvc`、`feature.hd_emg`、`feature.ecg_delineation`、`ecg.aami_eval`（评价模块接口，当前未附带 AAMI 标准基准验证结果）
   - 融合、解释与合规：`fusion.multimodal`、`feature.erp_components`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance`（COBIDAS/TRIPOD 清单）
 - **显式可选 EEG 模式（`metadata.eeg_optional`）**：
-  - 新增仅通过请求 `metadata.eeg_optional` 显式启用的 4 项方法：`itpc`（Morlet ITPC）、`dfa`（DFA1）、`multitaper`（等权重 DPSS PSD，按需替换静态 Welch）及 `max_t`（`stats.max_t` 配对符号翻转 max-T 检验）。
+  - 仅通过请求 `metadata.eeg_optional` 显式启用的 4 项方法：`itpc`（Morlet ITPC）、`dfa`（DFA1）、`multitaper`（等权重 DPSS PSD，按需替换静态 Welch）及 `max_t`（`stats.max_t` 配对符号翻转 max-T 检验）。
   - 缺失必需输入时生成明确欠交付报告并按严格模式返回退出码 `2`；畸形配置在规划阶段失败。
 
 ### 编排、断点恢复与运行级溯源（Provenance）
@@ -30,8 +30,8 @@
 ### 打包、示例与发布文档
 
 - **Wheel 封装与规则目录解析**：将 `biosig/resources/rules/`、`biosig/resources/schemas/`、`biosig/report_assets/` 与 `py.typed` 打包进 wheel；支持 `RuleStore(root=...)`、`BIOSIG_RULES_DIR`、源码 `rules/` 及平台用户数据目录的优先级解析。
-- **三模态合成示例与公开预览**：新增 [`examples/three_modality_examples.py`](examples/three_modality_examples.py)，提供 `prepare` / `preview` / `check` 子命令，并在 [`docs/previews/three-modality/index.html`](docs/previews/three-modality/index.html) 提供合成 EEG、EMG、ECG 桌面报告的脱敏缩略图预览与 `sources.json` 图源索引。
-- **CI 修复与工程检查工具**：提供 `.github/workflows/ci.yml`（Windows/Linux × Python 3.11/3.13 矩阵配置）、`tools/ci_wheel_smoke.py`（源码树外 wheel 安装与冒烟）及 `tools/check_repo_policy.py`（隐私路径、密钥、未审定原始信号与大文件检查）。**说明**：CI 修复已落地本地工作树，当前仓库不设远程且未推送，远程 CI 尚未运行。
+- **三模态合成示例与公开预览**：[`examples/three_modality_examples.py`](examples/three_modality_examples.py)，提供 `prepare` / `preview` / `check` 子命令，并在 [`docs/previews/three-modality/index.html`](docs/previews/three-modality/index.html) 提供合成 EEG、EMG、ECG 桌面报告的脱敏缩略图预览与 `sources.json` 图源索引。
+- **CI 与工程检查工具**：提供 `.github/workflows/ci.yml`（Windows/Linux × Python 3.11/3.13 矩阵配置）、`tools/ci_wheel_smoke.py`（源码树外 wheel 安装与冒烟）及 `tools/check_repo_policy.py`（隐私路径、密钥、未审定原始信号与大文件检查）。[查看 CI 结果](https://github.com/yyf7939/biosignal-analysis-suite/actions)。
 - **发布级文档与声明**：完善 [`README.md`](README.md)、[`LICENSE`](LICENSE)（MIT，Copyright (c) 2026 yyf7939）、[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)、[`skills/biosignal-analysis/references/method-matrix.md`](skills/biosignal-analysis/references/method-matrix.md) 与 [`docs/scientific-validation.md`](docs/scientific-validation.md)。
 
 ### 已知边界与未实现项

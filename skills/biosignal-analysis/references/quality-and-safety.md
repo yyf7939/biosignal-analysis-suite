@@ -1,110 +1,103 @@
-# Quality and safety
+# 数据质量与安全
 
-## 1. QC metrics
+## 1. 质控指标
 
-`qc.signal_quality` computes:
+`qc.signal_quality` 计算以下指标。
 
-| Metric | Definition | Typical action |
+| 指标 | 定义 | 常用处理 |
 |---|---|---|
-| `flatline_ratio` | fraction of channels with std ≈ 0 | exclude/interpolate; flag |
-| `nan_ratio` | fraction of non-finite samples | clean/reject; flag |
-| `clipping_ratio` | fraction of samples at min/max | flag saturation; avoid amplitude features |
-| `line_noise_ratio` | 48–52 + 58–62 Hz / 0.5–100 Hz | notch 50/60 Hz; investigate grounding |
-| `high_freq_ratio` | 20–0.45·fs / 0.5–100 Hz | EMG contamination / muscle artifact |
-| `low_freq_ratio` | 0–1 Hz / 0.5–100 Hz | drift/sweat; high-pass |
-| `spectral_entropy` | normalized PSD entropy | noise-like vs rhythmic |
-| `bad_channels` | flat/high-variance/line-heavy | exclude/interpolate/reference |
-| `bad_channel_ratio` | bad / total | flag if > 20% |
+| `flatline_ratio` | 标准差约为 0 的通道比例 | 标记后排除或插值 |
+| `nan_ratio` | 非有限样本的比例 | 标记并清理或剔除 |
+| `clipping_ratio` | 处于最小值或最大值的样本比例 | 标记饱和，避免使用幅值特征 |
+| `line_noise_ratio` | 48–52 Hz 与 58–62 Hz 功率之和除以 0.5–100 Hz 功率 | 按实际工频采用 50 或 60 Hz 陷波，检查接地 |
+| `high_freq_ratio` | 20–0.45·fs Hz 功率除以 0.5–100 Hz 功率 | 核查肌电污染或肌肉伪迹 |
+| `low_freq_ratio` | 0–1 Hz 功率除以 0.5–100 Hz 功率 | 核查漂移或出汗，考虑高通滤波 |
+| `spectral_entropy` | 归一化 PSD 熵 | 评估信号偏噪声还是呈节律 |
+| `bad_channels` | 平直、高方差或工频污染重的通道 | 视情况排除、插值或调整参考 |
+| `bad_channel_ratio` | 坏道数除以总通道数 | 高于 20% 时标记 |
 
-Thresholds in the reference implementation:
+参考实现的阈值如下，实际设备需要单独校准。
 
-- line noise > 0.2 → flag “工频噪声偏高”;
-- line noise ≥ 0.05 → rule requires notch;
-- clipping > 0.01 → flag;
-- flatline > 0 → flag;
-- channel std > 5× median → bad channel;
-- per-channel line ratio > 0.35 → bad channel.
+- 工频噪声比例 > 0.2 时标记“工频噪声偏高”。
+- 工频噪声比例 ≥ 0.05 时，规则要求陷波。
+- 削波比例 > 0.01 时标记。
+- 平直通道比例 > 0 时标记。
+- 通道标准差 > 通道标准差中位数的 5 倍时判为坏道。
+- 单通道工频比例 > 0.35 时判为坏道。
 
-These are starting points; real devices need calibration.
+## 2. 伪迹处理策略
 
-## 2. Artifact strategy
-
-| Situation | Strategy | Caveat |
+| 场景 | 方法 | 注意事项 |
 |---|---|---|
-| EEG ≥ 6 channels, eyeblinks | ICA, kurtosis/reference-guided removal | manual component review advised |
-| EEG < 6 channels | regression/conservative | ICA unstable |
-| EOG/ECG reference available | regression | only linear components |
-| EMG | high-pass + notch; avoid ICA | ICA not standard for sEMG |
-| ECG | baseline/notch; no ICA | preserve QRS morphology |
-| Saturation/clipping | reject affected segments | do not “repair” by scaling |
+| EEG 至少 6 通道，出现眨眼 | ICA，结合峰度或参考通道辅助去除 | 建议人工复核成分 |
+| EEG 少于 6 通道 | 回归或采用保守处理 | ICA 可能不稳定 |
+| 有 EOG 或 ECG 参考 | 回归 | 只处理线性成分 |
+| EMG | 高通和陷波，避免使用 ICA | ICA 不是表面肌电的常规处理方法 |
+| ECG | 基线处理和陷波，避免使用 ICA | 保留 QRS 波形 |
+| 饱和或削波 | 剔除受影响的片段 | 缩放无法恢复被截断的原始幅值 |
 
-Never claim artifact removal is perfect. The manifest records removed components
-and skipped steps.
+报告应说明剩余伪迹的可能性。运行清单记录移除的成分和跳过的步骤。
 
-## 3. Epoching safety
+## 3. 事件分段检查
 
-- Event-locked epochs must be fully inside the recording; out-of-range events are
-  dropped and counted.
-- Baseline window must overlap epoch times.
-- Peak-to-peak rejection threshold must be justified; too strict biases results.
-- Report the number of rejected epochs and why.
+- 锁时分段必须全部位于有效记录内。越界事件应剔除并计数。
+- 基线窗应与分段时间范围有交集。
+- 峰峰值剔除阈值需要依据，过严可能造成偏差。
+- 报告剔除的试次数和原因。
 
-## 4. Statistical safety
+## 4. 统计检查
 
-- Pre-specify the primary outcome when possible; otherwise label exploratory.
-- Correct for multiple comparisons (BH FDR default).
-- Report effect sizes, not just p-values.
-- Do not p-hack by trying many filters/models without reporting.
-- For repeated measures/multi-subject, use group-aware CV or mixed models; the
-  reference implementation supports `FeatureSet.groups` for GroupKFold.
+- 尽量预先指定主要结局。未预先指定时，标为探索性分析。
+- 进行多重比较校正，默认使用 BH FDR。
+- 同时报告效应量和 p 值。
+- 记录实际尝试的滤波和模型方案，避免只报告显著的尝试。
+- 重复测量或多受试者任务可采用考虑分组的交叉验证或混合效应模型。参考实现使用 `FeatureSet.groups` 向 GroupKFold 提供组别。
 
-## 5. Machine-learning safety
+## 5. 机器学习检查
 
-- Report cross-validated metrics only.
-- All supervised transforms inside CV.
-- Check class balance; use balanced accuracy/F1.
-- For small n, prefer simple models; DL is a baseline, not evidence.
-- Do not use test data for hyperparameter selection.
-- Save the CV strategy and folds in the manifest.
+- 仅报告交叉验证指标。
+- 所有监督式变换都在交叉验证的训练折内拟合。
+- 核查类别平衡，报告平衡准确率或 F1。
+- 小样本优先用简单模型，深度学习得分只作基线对照。
+- 超参数选择不能使用测试集。
+- 在运行清单里保存交叉验证策略和折划分。
 
-## 6. Causal/connectivity safety
+## 6. 连接与因果分析
 
-- Volume conduction can create spurious connectivity; use wPLI/imaginary
-  coherence and state the reference.
-- Granger is predictive, not physical, causality; stationarity/linearity are
-  assumptions.
-- Transfer entropy is sensitive to binning/sample size.
-- Report matrix orientation (`target_x_source`).
+- 容积传导可能产生伪连接。可考虑 wPLI 或虚部相干，并声明参考方式。
+- Granger 衡量的是预测关系，方法通常假设平稳性和线性。
+- 转移熵对分箱和样本量敏感。
+- 声明矩阵方向 `target_x_source`。
 
-## 7. ECG-specific
+## 7. ECG 注意事项
 
-- HRV requires stable rhythm; ectopic beats can dominate RMSSD/pNN50.
-- AF/arrhythmia detection is research-only in this suite; no diagnosis.
-- QRS width/ST/T proxies are not clinical measurements.
-- Always advise clinician review for clinical decisions.
+- HRV 需要稳定心律，异位搏动可能显著影响 RMSSD 和 pNN50。
+- 房颤和心律失常检测功能仅供研究，不作诊断。
+- QRS 时宽及 ST、T 波等代理指标不能直接作为临床测量使用。
+- 临床决策应由有资质的医务人员复核。
 
-## 8. EEG-specific
+## 8. EEG 注意事项
 
-- Reference choice changes connectivity/causality.
-- ICA component selection is subjective; log removed indices.
-- Alpha/mu rhythms depend on state/eyes-open; report task/state.
-- Do not diagnose epilepsy/sleep disorders from automated features.
+- 参考方式会影响连接和因果分析。
+- ICA 成分选择有主观性，记录剔除的成分索引。
+- Alpha 和 Mu 节律与睁闭眼及任务状态有关，应说明实际状态。
+- 自动提取的特征不能用于诊断癫痫或睡眠障碍。
 
-## 9. Reporting checklist
+## 9. 报告检查清单
 
-- [ ] modality + confidence + caveats;
-- [ ] preprocessing/filter/reference/artifact parameters;
-- [ ] epoching/window/baseline/rejection;
-- [ ] features/models/CV;
-- [ ] statistics with correction/effect size;
-- [ ] limitations (data, design, assumptions);
-- [ ] non-diagnostic disclaimer;
-- [ ] ruleset version/hash;
-- [ ] artifact paths.
+- [ ] 模态、置信度及识别限制。
+- [ ] 预处理、滤波、参考和伪迹处理参数。
+- [ ] 分段、时间窗、基线与剔除情况。
+- [ ] 特征、模型和交叉验证。
+- [ ] 统计校正与效应量。
+- [ ] 数据、设计和假设方面的限制。
+- [ ] 研究用途说明。
+- [ ] 规则集版本及哈希。
+- [ ] 产物路径。
 
-## 10. Privacy
+## 10. 隐私
 
-- Keep patient data local unless explicitly authorized.
-- Do not put names/IDs in shared reports; use pseudonyms.
-- Delete intermediate artifacts containing raw data when no longer needed.
-- Follow institutional ethics/data-protection rules.
+- 未经明确授权，患者数据留在本地。
+- 共享报告使用化名或替代标识。
+- 含原始数据的中间产物在不再需要时应清理。
+- 遵守所属机构的伦理与数据保护要求。

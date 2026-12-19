@@ -37,8 +37,22 @@ from ..contracts import (
 from ..registry import register
 from ..figstyle import FIG_COMPOSITE, PALETTE, apply_style, panel_label, save_figure
 from ..paired import paired_spectral
-from ..figure_rules import paired_figures, figure_index, _wave
-from ..flow_steps import build_flow_spec, method_steps
+from ..figure_rules import (
+    STAGES,
+    _event_count,
+    _wave,
+    _wave_chain,
+    figure_index,
+    paired_figures,
+    trace_processing_chain,
+)
+from ..qc_figures import (
+    QcFiguresError,
+    build_qc_record_index,
+    default_qc_figures,
+)
+from ..flow_steps import build_flow_graph, build_flow_spec, flow_source_steps, method_steps
+from ..persistence import atomic_write_text
 from ..report_layout import render_html
 from .util import BaseCapability
 
@@ -106,7 +120,7 @@ def build_report_context(
     }
     if paired is not None:
         task = "paired_spectral"
-        analysis_type = "配对频谱描述（算术−背景）"
+        analysis_type = "配对频谱描述（心算−背景）"
     elif "eeg.motor_execution" in intents:
         task = "motor_execution"
         analysis_type = "运动执行分类"
@@ -126,10 +140,22 @@ def build_report_context(
             task, analysis_type = "ecg", "ECG 形态/HRV"
         elif "aami.evaluate" in caps:
             task, analysis_type = "ecg", "ECG AAMI 评价"
-        elif "tf.welch" in caps or "feature.spectral" in caps:
+        elif "tf.welch" in caps or "tf.multitaper" in caps or "feature.spectral" in caps:
             task, analysis_type = "spectral", "频谱/QC 描述"
         else:
             task, analysis_type = "exploration", "探索性分析"
+    optional_labels = [
+        label
+        for capability, label in (
+            ("tf.itpc", "ITPC"),
+            ("tf.multitaper", "DPSS 谱"),
+            ("feature.dfa", "DFA"),
+            ("stats.max_t", "配对 max-T"),
+        )
+        if capability in {str(s.get("capability")) for s in (plan.get("steps") or []) if isinstance(s, dict)}
+    ]
+    if optional_labels:
+        analysis_type += "；显式请求可选：" + "、".join(optional_labels)
     return ReportContext(
         modality=modality,
         task=task,
@@ -152,9 +178,26 @@ def _methods_sentence(rc: ReportContext, ctx: RunContext | None = None) -> str:
     if ctx is not None:
         _, lanes = build_flow_spec(ctx, rc)
         if len(lanes) > 1:
-            for branch, nodes in lanes:
-                names = [name for name, _ in nodes if name not in {"输入", "产物"}]
-                multi_flow.append(f"{branch}：" + " → ".join(names))
+            lane_names = [
+                [
+                    name
+                    for name, _ in nodes
+                    if name not in {"输入", "产物", rc.modality}
+                ]
+                for _, nodes in lanes
+            ]
+            common: list[str] = []
+            for values in zip(*lane_names):
+                if len(set(values)) != 1:
+                    break
+                common.append(values[0])
+            if common:
+                multi_flow.append("共享前置 → " + " → ".join(common))
+            for (branch, _), names in zip(lanes, lane_names):
+                suffix = names[len(common) :] if common else names
+                multi_flow.append(
+                    f"{branch}：" + (" → ".join(suffix) if suffix else "直接进入")
+                )
     if rc.modality == "EEG":
         text = f"输入为 EEG，{rc.channels} 通道，{rc.sfreq:g} Hz，{rc.events} 个事件。"
     elif rc.modality == "EMG":
@@ -167,13 +210,41 @@ def _methods_sentence(rc: ReportContext, ctx: RunContext | None = None) -> str:
     if rc.modality == "EEG" and "epoch.events" not in rc.executed:
         text += "本次未执行事件锁时分段/基线校正，因此不做事件锁时分析。"
     if rc.paired:
-        text += "配对分析仅给出描述统计与算术−背景差值，不做推断检验。"
+        paired_caps = {
+            str(step.get("capability"))
+            for step in (rc.plan.get("steps") or [])
+            if isinstance(step, dict)
+        }
+        if "stats.max_t" in paired_caps:
+            text += (
+                "配对描述统计与心算−背景差值单独列出；"
+                "显式 max-T 推断见独立表格，二者不混用。"
+                "配对描述汇总在同一 DPSS 谱上于报告阶段派生，不消费 max-T 输出。"
+            )
+        else:
+            text += (
+                "配对分析仅给出描述统计与心算−背景差值，不做推断检验；"
+                "该汇总在同一 DPSS 谱上于报告阶段派生。"
+            )
     return text
 
 
-def _paired_section(paired: dict[str, Any]) -> list[str]:
+def _paired_section(
+    paired: dict[str, Any], spectra: list[SpectralResult] | None = None
+) -> list[str]:
     status = str(paired.get("status", "incomplete"))
-    md = ["### 3.1 配对频谱描述（算术−背景）", ""]
+    methods = {
+        str(getattr(spec, "method", ""))
+        for spec in (spectra or [])
+        if str(getattr(spec, "method", ""))
+    }
+    if "multitaper_dpss" in methods and "welch" in methods:
+        spectral_label = "Welch/DPSS"
+    elif "multitaper_dpss" in methods:
+        spectral_label = "DPSS"
+    else:
+        spectral_label = "Welch"
+    md = ["### 3.1 配对频谱描述（心算−背景）", ""]
     md += _table(
         ["项目", "值"],
         [
@@ -207,10 +278,16 @@ def _paired_section(paired: dict[str, Any]) -> list[str]:
             ]
         )
     md += ["### 表 | 组汇总（描述统计，不做推断）", ""]
-    md += _table(["频带", "配对数", "背景 mean ± SD", "心算 mean ± SD", "算术−背景 mean ± SD"], group_rows)
+    md += _table(["频带", "配对数", "背景 mean ± SD", "心算 mean ± SD", "心算−背景 mean ± SD"], group_rows)
     if paired.get("group_status") != "ok":
         md += ["", f"组汇总未计算：{paired.get('group_status', '')}。", ""]
-    md += ["", "频带功率由 Welch PSD 在频带内积分后对 EEG 通道取均值；不包含 A2-A1 辅助导联；不做显著性检验。", ""]
+    md += [
+        "",
+        f"频带功率由 {spectral_label} PSD 在频带内积分后对 EEG 通道取均值；"
+        "该描述性汇总在报告阶段直接从同一谱计算并持久化，不读取 max-T 输出；"
+        "不包含 A2-A1 辅助导联；不做显著性检验。",
+        "",
+    ]
 
     rows = []
     for pair in paired.get("pairs") or []:
@@ -230,7 +307,7 @@ def _paired_section(paired: dict[str, Any]) -> list[str]:
             )
     md += ["### 表 | 每受试者每条件频带功率（通道均值）", ""]
     md += _table(
-        ["受试者", "频带", "背景信号", "心算信号", "背景", "心算", "差值", "背景/心算通道数"],
+        ["受试者", "频带", "背景信号", "心算信号", "背景", "心算", "差值（心算−背景）", "背景/心算通道数"],
         rows or [["-", "-", "-", "-", "-", "-", "-", "-"]],
     )
     md += [""]
@@ -241,6 +318,672 @@ def _paired_section(paired: dict[str, Any]) -> list[str]:
             md += [f"### 表 | {label}记录", ""]
             md += _table(["记录", "原因/说明"], [[json.dumps(item, ensure_ascii=False), ""] for item in items])
             md += [""]
+    return md
+
+
+def _bundle_dict_reports(bundle: dict[str, Any], method: str) -> list[dict[str, Any]]:
+    return [
+        value
+        for value in bundle.values()
+        if isinstance(value, dict) and value.get("method") == method
+    ]
+
+
+def _optional_eeg_state(
+    plan: dict[str, Any], bundle: dict[str, Any], ctx: RunContext
+) -> dict[str, Any]:
+    metadata = plan.get("metadata") if isinstance(plan, dict) else {}
+    config = (metadata or {}).get("eeg_optional") if isinstance(metadata, dict) else None
+    if not isinstance(config, dict):
+        return {"requested": [], "delivered": [], "missing": [], "issues": [], "reasons": []}
+    requested = [str(item) for item in (config.get("requested") or [])]
+    skipped = {str(item) for item in (ctx.metadata.get("skipped_capabilities") or [])}
+    failed = {str(item) for item in (ctx.metadata.get("failed_capabilities") or [])}
+    delivered: list[str] = []
+    if _bundle_dict_reports(bundle, "itpc_morlet") and not (
+        {"tf.itpc"} & (skipped | failed)
+    ):
+        delivered.append("itpc")
+    if _bundle_dict_reports(bundle, "dfa1") and not (
+        {"feature.dfa"} & (skipped | failed)
+    ):
+        delivered.append("dfa")
+    if any(
+        isinstance(value, SpectralResult)
+        and str(value.method).startswith("multitaper")
+        for value in bundle.values()
+    ) and "tf.multitaper" not in skipped | failed:
+        delivered.append("multitaper")
+    if any(
+        isinstance(value, StatsResult) and value.test == "max_t_paired"
+        for value in bundle.values()
+    ) and "stats.max_t" not in skipped | failed:
+        delivered.append("max_t")
+    missing = [item for item in requested if item not in delivered]
+    issues = [str(item) for item in (config.get("issues") or [])]
+    capability = {
+        "itpc": "tf.itpc",
+        "dfa": "feature.dfa",
+        "multitaper": "tf.multitaper",
+        "max_t": "stats.max_t",
+    }
+    reasons = list(issues)
+    for item in missing:
+        cap = capability.get(item, item)
+        if cap in failed:
+            detail = "执行失败"
+        elif cap in skipped:
+            detail = "步骤被跳过（必要事件/标签/配对谱或数据长度不足）"
+        else:
+            detail = "没有成功的机器可读结果"
+        reasons.append(
+            f"显式请求 eeg_optional.{item} 未交付：{detail}；未伪造结果"
+        )
+    return {
+        "requested": requested,
+        "delivered": delivered,
+        "missing": missing,
+        "issues": issues,
+        "reasons": reasons,
+    }
+
+
+def _apply_optional_eeg_delivery(state: dict[str, Any], ctx: RunContext) -> None:
+    if not state.get("requested"):
+        return
+    ctx.metadata["eeg_optional_delivery"] = state
+    delivery = ctx.metadata.setdefault("delivery", {"status": "complete", "reasons": [], "required": []})
+    required = delivery.setdefault("required", [])
+    for item in state["requested"]:
+        key = f"eeg_optional.{item}"
+        if key not in required:
+            required.append(key)
+    if state.get("missing") or state.get("issues"):
+        if delivery.get("status") == "complete":
+            delivery["status"] = "partial"
+        reasons = delivery.setdefault("reasons", [])
+        for reason in state.get("reasons") or []:
+            if reason not in reasons:
+                reasons.append(reason)
+
+
+def _optional_eeg_sections(bundle: dict[str, Any], ctx: RunContext) -> list[str]:
+    state = ctx.metadata.get("eeg_optional_delivery") or {}
+    itpc_reports = _bundle_dict_reports(bundle, "itpc_morlet")
+    dfa_reports = _bundle_dict_reports(bundle, "dfa1")
+    spectra = [value for value in bundle.values() if isinstance(value, SpectralResult)]
+    dpss = [
+        value for value in spectra if str(value.method).startswith("multitaper")
+    ]
+    if not state.get("requested") and not itpc_reports and not dfa_reports and not dpss:
+        return []
+    md: list[str] = []
+    if dpss:
+        md += ["### 表 | DPSS 静态谱配置（替换 tf.welch）", ""]
+        dpss_rows = []
+        axes = set()
+        for spec in dpss:
+            meta = spec.metadata or {}
+            freqs = np.asarray(spec.freqs, dtype=float)
+            axes.add(
+                (
+                    round(float(meta.get("sfreq", 0.0)), 9),
+                    int(meta.get("nperseg", 0)),
+                    round(float(meta.get("nw", 0.0)), 9),
+                    int(meta.get("k", 0)),
+                    round(float(freqs[0]), 9) if freqs.size else 0.0,
+                    round(float(freqs[-1]), 9) if freqs.size else 0.0,
+                )
+            )
+            dpss_rows.append(
+                [
+                    str(meta.get("signal_id", "")),
+                    str(meta.get("nperseg", "")),
+                    str(meta.get("sfreq", "")),
+                    f"{meta.get('nw', '')}/{meta.get('k', '')}",
+                    f"{float(freqs[0]):g}–{float(freqs[-1]):g}" if freqs.size else "NA",
+                    str(meta.get("units", "")),
+                    str(meta.get("taper_weights", "")),
+                ]
+            )
+        md += _table(
+            ["信号", "nperseg", "sfreq(Hz)", "NW/K", "频率范围(Hz)", "单位", "窗权"],
+            dpss_rows,
+        )
+        md += [
+            "",
+            "DPSS 为显式替换请求静态谱的 tf.multitaper 结果；下游 QC/正文复用同一 spectral 端口。",
+        ]
+        if len(axes) == 1:
+            md += ["所有 DPSS 谱共享一致的采样率、有效窗长和频率轴。"]
+        else:
+            md += ["注意：检测到不同的 DPSS 采样轴/窗长；不可直接跨条件比较这些谱。"]
+        md += [""]
+    if itpc_reports:
+        md += ["### 表 | ITPC 选用范围", ""]
+        rows = []
+        for report in itpc_reports:
+            times_value = report.get("times_s")
+            freqs_value = report.get("freqs_hz")
+            times = np.asarray(times_value if times_value is not None else [], dtype=float)
+            freqs = np.asarray(freqs_value if freqs_value is not None else [], dtype=float)
+            baseline = report.get("epoch_baseline_s")
+            if isinstance(baseline, (list, tuple, np.ndarray)) and len(baseline) == 2:
+                baseline_label = f"{float(baseline[0]):g}–{float(baseline[1]):g} s"
+            else:
+                baseline_label = "上游未登记"
+            rows.append(
+                [
+                    str(report.get("signal_id") or "未标记"),
+                    f"{float(times.min()):g}–{float(times.max()):g}" if times.size else "NA",
+                    f"{float(freqs.min()):g}–{float(freqs.max()):g}" if freqs.size else "NA",
+                    str(report.get("n_cycles", "")),
+                    str(report.get("n_resamples", "")),
+                    str(report.get("n_trials_sampled", "")),
+                    baseline_label,
+                    "; ".join(
+                        f"{key}={value}"
+                        for key, value in (report.get("metric_units") or {}).items()
+                    ),
+                ]
+            )
+        md += _table(
+            ["信号", "epoch 范围(s)", "频率范围(Hz)", "n_cycles", "重采样次数", "每条件采样试次", "ERP 上游基线", "度量单位"],
+            rows,
+        )
+        md += ["", "### 表 | ITPC 各条件有效试次", ""]
+        condition_rows = []
+        single_condition = False
+        for report in itpc_reports:
+            result = report.get("condition_results") or {}
+            if len(result) == 1:
+                single_condition = True
+            for condition, value in result.items():
+                condition_rows.append(
+                    [
+                        str(condition),
+                        str(value.get("n_trials_total", "")),
+                        str(value.get("n_trials_valid", "")),
+                        str(value.get("n_trials_sampled", "")),
+                        str(report.get("n_trials_sampled", "")),
+                    ]
+                )
+        md += _table(
+            ["条件", "总试次", "有效试次", "实际采样试次", "全局平衡试次"],
+            condition_rows,
+        )
+        md += [
+            "",
+            "ITPC 是逐通道/频率/时间的 Morlet 相位单位向量一致性，按条件内有效且非零振幅的相位计数；"
+            "ERP 是同一平衡子采样试次的实际输入 epoch 均值（全 epoch，不做频率选择），沿用上游 epoch 基线（表中登记；若未登记则无额外基线），此处不再做额外校正；"
+            "功率是同一批试次的 Morlet 功率，未另做时频基线归一化。"
+            "仅解释有效掩膜内；两端 3σ 边缘带内不解释，ERP 仅作时间过程参照。"
+            "条件名是同一记录内部的事件标签，不代表跨记录条件。"
+            "完整 ITPC/ERP/功率数组按现有 blob 引用持久化，不在正文内联；"
+            "本分析只做描述，不作 p 值或条件推断。",
+            "",
+        ]
+        if single_condition:
+            md += ["仅一个条件：报告为单条件描述，不做跨条件比较。", ""]
+    if dfa_reports:
+        md += ["### 表 | DFA 输入与实际频带", ""]
+        dfa_rows = []
+        for report in dfa_reports:
+            band = report.get("band_hz") or []
+            dfa_rows.append(
+                [
+                    str(report.get("signal_id") or "未标记"),
+                    f"{float(band[0]):g}–{float(band[1]):g}" if len(band) == 2 else "NA",
+                    ", ".join(f"{float(x):g}" for x in (report.get("usable_scales_s") or [])),
+                    str(report.get("channels_ok", "")),
+                    str(report.get("channels_skipped", "")),
+                    str(report.get("units", "")),
+                ]
+            )
+        md += _table(
+            ["信号", "实际带通(Hz)", "可用尺度(s)", "通道成功", "通道跳过", "包络单位"],
+            dfa_rows,
+        )
+        md += ["", "### 表 | DFA 每通道 alpha / R² / 尺度与窗数", ""]
+        channel_rows = []
+        for report in dfa_reports:
+            for channel in report.get("channel_results") or []:
+                if not isinstance(channel, dict):
+                    continue
+                scales = channel.get("scale_samples") or []
+                windows = channel.get("n_windows") or []
+                channel_rows.append(
+                    [
+                        str(report.get("signal_id") or ""),
+                        str(channel.get("channel", "")),
+                        _fmt(channel.get("alpha")),
+                        _fmt(channel.get("r2")),
+                        ",".join(str(int(x)) for x in scales),
+                        ",".join(str(int(x)) for x in windows),
+                        str(channel.get("status", "")),
+                    ]
+                )
+        md += _table(
+            ["信号", "通道", "alpha", "R²", "尺度(样本)", "每尺度窗数", "状态"],
+            channel_rows,
+        )
+        md += [
+            "",
+            "DFA 输入为上文显式带通后由 Hilbert 变换得到的真实幅度包络；"
+            "alpha/R² 仅描述尺度关系，不提供 p 值、因果或临床解释。",
+            "",
+        ]
+    if state.get("requested"):
+        md += ["### 表 | 显式可选分析交付", ""]
+        md += _table(
+            ["请求", "已交付", "缺失/说明"],
+            [
+                [
+                    item,
+                    "是" if item in (state.get("delivered") or []) else "否",
+                    "; ".join(
+                        reason
+                        for reason in (state.get("reasons") or [])
+                        if f"eeg_optional.{item}" in reason
+                    )
+                    if item in (state.get("missing") or [])
+                    else "",
+                ]
+                for item in state.get("requested") or []
+            ],
+        )
+        if state.get("missing") or state.get("issues"):
+            md += ["", "**欠交付说明**", ""]
+            md += [f"- {reason}" for reason in state.get("reasons") or []]
+            md += ["", "缺失项没有生成结果表、数值或图形。", ""]
+    return md
+
+
+def _itpc_reference_reports(
+    bundle: dict[str, Any],
+) -> list[tuple[str, dict[str, Any]]]:
+    reports = []
+    for key, value in bundle.items():
+        if not isinstance(value, dict) or value.get("method") != "itpc_morlet":
+            continue
+        step_id = str(key)
+        for suffix in (".report", "_report"):
+            if step_id.endswith(suffix):
+                step_id = step_id[: -len(suffix)]
+                break
+        reports.append((step_id, value))
+    return sorted(
+        reports,
+        key=lambda item: (
+            str(item[1].get("signal_id") or ""),
+            ",".join(str(x) for x in (item[1].get("channel_names") or [])),
+            item[0],
+        ),
+    )
+
+
+def _itpc_reference_figure(
+    ctx: RunContext, bundle: dict[str, Any], plan: dict[str, Any]
+) -> Figure | None:
+    """Draw one deterministic, readable ITPC/ERP/power view from saved arrays.
+
+    No raw signal is read here: all three panels come from the successful
+    capability's persisted report dict.  The first displayable report in
+    stable signal order is used, so sampling/visualization cannot choose a
+    channel by effect size.
+    """
+    for source_step_id, report in _itpc_reference_reports(bundle):
+        try:
+            figure = _draw_itpc_reference(ctx, report, plan, source_step_id)
+        except Exception as exc:  # plotting must not break an otherwise valid report
+            ctx.metadata.setdefault("figure_omissions", []).append(
+                f"ITPC 解释视图未生成：{type(exc).__name__}: {exc}"
+            )
+            continue
+        if figure is not None:
+            return figure
+    return None
+
+
+def _draw_itpc_reference(
+    ctx: RunContext,
+    report: dict[str, Any],
+    plan: dict[str, Any],
+    source_step_id: str,
+) -> Figure | None:
+    import matplotlib.pyplot as plt
+
+    def pretty_unit(value: Any) -> str:
+        text = str(value)
+        text = text.replace("uV", "µV").replace("μV", "µV")
+        if text.endswith("^2"):
+            text = text[:-2] + "²"
+        return text
+
+    conditions_raw = report.get("condition_results")
+    if not isinstance(conditions_raw, dict) or not conditions_raw:
+        return None
+    conditions = {
+        str(name): value
+        for name, value in conditions_raw.items()
+        if isinstance(value, dict)
+    }
+    order = [
+        str(name)
+        for name in (report.get("condition_order") or list(conditions))
+        if str(name) in conditions
+    ]
+    if not order:
+        return None
+    times_value = report.get("times_s")
+    freqs_value = report.get("freqs_hz")
+    times = np.asarray(times_value if times_value is not None else [], dtype=float).ravel()
+    freqs = np.asarray(freqs_value if freqs_value is not None else [], dtype=float).ravel()
+    if (
+        times.size < 2
+        or freqs.size == 0
+        or not np.all(np.isfinite(times))
+        or not np.all(np.isfinite(freqs))
+        or np.any(np.diff(times) <= 0)
+    ):
+        return None
+    median_freq = float(np.median(freqs))
+    freq_index = int(np.argmin(np.abs(freqs - median_freq)))
+    selected_freq = float(freqs[freq_index])
+
+    names = [str(name) for name in (report.get("channel_names") or [])]
+    if not names:
+        return None
+
+    def _has_itpc(channel_index: int) -> bool:
+        for name in order:
+            values = np.asarray(conditions[name].get("itpc"))
+            if (
+                values.ndim == 3
+                and values.shape[0] > channel_index
+                and values.shape[1] > freq_index
+            ):
+                series = values[channel_index, freq_index, :]
+                if series.size != times.size or not np.isfinite(series).any():
+                    return False
+            else:
+                return False
+        return True
+
+    cz_index = next(
+        (index for index, name in enumerate(names) if name.strip().upper() == "CZ"),
+        None,
+    )
+    candidates = ([cz_index] if cz_index is not None else []) + [
+        index for index in range(len(names)) if index != cz_index
+    ]
+    channel_index = next(
+        (index for index in candidates if index is not None and _has_itpc(index)),
+        None,
+    )
+    if channel_index is None:
+        return None
+    channel = names[channel_index]
+
+    edge_value = report.get("edge_mask")
+    edge_mask = np.asarray(edge_value) if edge_value is not None else None
+    if (
+        edge_mask is None
+        or edge_mask.ndim != 2
+        or edge_mask.shape[1] != times.size
+        or edge_mask.shape[0] <= freq_index
+    ):
+        edge = np.ones(times.size, dtype=bool)
+    else:
+        edge = edge_mask[freq_index].astype(bool)
+
+    metric_units = report.get("metric_units") or {}
+    erp_unit = str(metric_units.get("erp") or report.get("units") or "a.u.")
+    power_unit = str(metric_units.get("power") or f"{report.get('units') or 'a.u.'}^2")
+    baseline = report.get("epoch_baseline_s")
+    if isinstance(baseline, (list, tuple, np.ndarray)) and len(baseline) == 2:
+        baseline_text = (
+            f"沿用上游 epoch 基线 {float(baseline[0]):g}–{float(baseline[1]):g} s，"
+            "此处无额外校正"
+        )
+    else:
+        baseline_text = "上游未登记 epoch 基线，此处无额外校正"
+    colors = [
+        PALETTE["blue_main"],
+        PALETTE["violet"],
+        PALETTE["teal"],
+        PALETTE["red"],
+        PALETTE["green"],
+        PALETTE["neutral_dark"],
+    ]
+
+    itpc_traces: list[tuple[str, np.ndarray]] = []
+    erp_traces: list[tuple[str, np.ndarray]] = []
+    power_traces: list[tuple[str, np.ndarray]] = []
+    for name in order:
+        result = conditions[name]
+        itpc = np.asarray(result.get("itpc"))
+        erp = np.asarray(result.get("erp"))
+        power = np.asarray(result.get("power"))
+        if (
+            itpc.ndim != 3
+            or itpc.shape[0] <= channel_index
+            or itpc.shape[1] <= freq_index
+            or itpc.shape[2] != times.size
+        ):
+            continue
+        if erp.ndim != 2 or erp.shape[0] <= channel_index or erp.shape[1] != times.size:
+            continue
+        if (
+            power.ndim != 3
+            or power.shape[0] <= channel_index
+            or power.shape[1] <= freq_index
+            or power.shape[2] != times.size
+        ):
+            continue
+        itpc_series = itpc[channel_index, freq_index, :].astype(float)
+        erp_series = erp[channel_index, :].astype(float)
+        power_series = power[channel_index, freq_index, :].astype(float)
+        if not np.isfinite(itpc_series).any() or not np.isfinite(erp_series).any():
+            continue
+        if not np.isfinite(power_series[power_series > 0]).any():
+            continue
+        itpc_traces.append((name, itpc_series))
+        erp_traces.append((name, erp_series))
+        power_traces.append((name, power_series))
+    if (
+        len(itpc_traces) != len(order)
+        or len(erp_traces) != len(order)
+        or len(power_traces) != len(order)
+    ):
+        return None
+
+    fig, axes = plt.subplots(3, 1, figsize=(9.6, 7.8), sharex=True)
+    ax_itpc, ax_erp, ax_power = axes
+    for index, (name, values) in enumerate(itpc_traces):
+        color = colors[index % len(colors)]
+        n_valid = conditions[name].get("n_trials_valid")
+        label = f"{name} (n={n_valid})" if n_valid is not None else name
+        ax_itpc.plot(times, values, color=color, lw=1.25, label=label)
+        ax_erp.plot(
+            times,
+            erp_traces[index][1],
+            color=color,
+            lw=1.1,
+            label=label,
+        )
+        power_values = np.where(power_traces[index][1] > 0, power_traces[index][1], np.nan)
+        ax_power.plot(times, power_values, color=color, lw=1.25, label=label)
+
+    edge_runs: list[tuple[int, int]] = []
+    start = None
+    for index, keep in enumerate(edge):
+        if not keep and start is None:
+            start = index
+        elif keep and start is not None:
+            edge_runs.append((start, index - 1))
+            start = None
+    if start is not None:
+        edge_runs.append((start, len(edge) - 1))
+    for axis in (ax_itpc, ax_power):
+        for run_start, run_end in edge_runs:
+            axis.axvspan(
+                times[run_start],
+                times[run_end],
+                color=PALETTE["neutral_light"],
+                alpha=0.5,
+                lw=0,
+                zorder=0,
+            )
+    if edge_runs:
+        ax_itpc.text(
+            0.01,
+            0.03,
+            "灰色：两端 3σ 边缘带（ITPC/功率不解释，仅解释有效掩膜内）",
+            transform=ax_itpc.transAxes,
+            fontsize=7,
+            color=PALETTE["neutral_dark"],
+        )
+
+    ax_itpc.set_ylim(0.0, 1.05)
+    ax_itpc.set_ylabel("ITPC (0–1)")
+    ax_itpc.set_title(f"   ITPC @ {selected_freq:g} Hz · {channel}", loc="left")
+    ax_itpc.legend(
+        loc="upper right",
+        fontsize=7,
+        frameon=False,
+        ncol=2,
+        title="描述性",
+        title_fontsize=7,
+    )
+    ax_itpc.axhline(0.0, color=PALETTE["neutral_mid"], lw=0.7, ls=":")
+
+    ax_erp.axhline(0.0, color=PALETTE["neutral_mid"], lw=0.7, ls=":")
+    ax_erp.set_ylabel(f"ERP ({pretty_unit(erp_unit)})")
+    ax_erp.set_title(
+        f"   ERP · 实际输入 epoch 均值（{baseline_text}；未按频率选择）",
+        loc="left",
+    )
+
+    ax_power.set_yscale("log")
+    ax_power.set_ylabel(f"Morlet 功率 ({pretty_unit(power_unit)})")
+    ax_power.set_title(
+        "   Morlet 功率 · 未另做时频基线归一化（与 ITPC/ERP 同试次来源）",
+        loc="left",
+    )
+
+    for axis in axes:
+        axis.grid(axis="y", color="#dce3e5", lw=0.5)
+        axis.set_axisbelow(True)
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.axvline(0.0, color=PALETTE["neutral_mid"], lw=0.7, ls="--")
+    ax_power.set_xlabel("相对事件时间 (s)")
+    ax_itpc.set_xlim(float(times[0]), float(times[-1]))
+    for label, axis in zip("abc", axes):
+        panel_label(axis, label)
+
+    signal_id = str(report.get("signal_id") or "ITPC")
+    condition_labels = []
+    for name, _ in itpc_traces:
+        n_valid = conditions[name].get("n_trials_valid")
+        condition_labels.append(
+            f"{name} (n={n_valid})" if n_valid is not None else name
+        )
+    condition_text = "、".join(condition_labels)
+    caption = (
+        f"ITPC 解释视图（{signal_id} · {channel} · {selected_freq:g} Hz；条件："
+        f"{condition_text}（该记录内部事件标签，非跨记录条件）；"
+        "确定性选取：Cz 可展示时优先，否则首个有效通道；"
+        "频率取请求中位数对应网格点；"
+        f"同一平衡重采样试次；ITPC 无单位；"
+        f"ERP 为实际输入 epoch 均值（{pretty_unit(erp_unit)}，{baseline_text}，未做频率选择）；"
+        f"Morlet 功率未另做时频基线归一化（{pretty_unit(power_unit)}）；"
+        "仅解释有效掩膜内，灰色两端 3σ 边缘带内 ITPC/功率不解释）"
+    )
+    source_steps = [source_step_id] if source_step_id else []
+    safe_signal = re.sub(r"[^A-Za-z0-9_.-]+", "_", signal_id) or "itpc"
+    return _save_report_figure(
+        ctx,
+        fig,
+        f"fig_itpc_reference_{safe_signal}",
+        caption,
+        {
+            "signal_ids": [signal_id],
+            "source_steps": source_steps,
+            "modality": "EEG",
+        },
+    )
+
+
+def _max_t_block(stats: list[StatsResult], paired: dict[str, Any] | None) -> list[str]:
+    md: list[str] = []
+    for result in stats:
+        meta = result.metadata or {}
+        md += ["### 表 | 配对 max-T 检验族与参数", ""]
+        contrast_labels = [str(x) for x in (meta.get("contrast") or [])]
+        if len(contrast_labels) == 2:
+            contrast_text = f"{contrast_labels[1]} − {contrast_labels[0]}"
+        else:
+            contrast_text = " − ".join(contrast_labels)
+        md += _table(
+            ["项目", "值"],
+            [
+                ["对比（目标−基线）", contrast_text],
+                ["频带族", ", ".join(str(x) for x in (meta.get("bands") or []))],
+                ["配对数", str(meta.get("n_pairs", ""))],
+                ["max |t|", _fmt(result.statistic)],
+                ["族 p", _fmt(result.pvalue)],
+                ["置换/枚举方法", str(meta.get("p_value_method", ""))],
+                ["请求置换数", str(meta.get("n_permutations_requested", ""))],
+                ["有效符号模式", str(meta.get("n_sign_patterns", ""))],
+                ["多重性", str(meta.get("correction", "max_t"))],
+                ["单位", str(meta.get("unit", ""))],
+                ["通道聚合", str(meta.get("channel_aggregation", ""))],
+            ],
+        )
+        rows = []
+        for feature in result.per_feature:
+            rows.append(
+                [
+                    str(feature.get("feature", "")),
+                    _fmt(feature.get("t")),
+                    _fmt(feature.get("p")),
+                    _fmt(feature.get("p_corrected")),
+                    _fmt(feature.get("effect")),
+                    _fmt(feature.get("effect_size")),
+                    str(feature.get("n_pairs", "")),
+                ]
+            )
+        md += ["", "### 表 | 配对 max-T 实际结果", ""]
+        md += _table(
+            ["频带", "t", "raw p", "max-T 调整 p", "效应（目标−基线）", "效应量 dz", "配对数"],
+            rows,
+        )
+        pairs = meta.get("pairs") or []
+        if pairs:
+            md += ["", "### 表 | 参与检验的配对", ""]
+            md += _table(
+                ["受试者", "基线信号", "目标信号"],
+                [
+                    [
+                        str(pair.get("subject_id", "")),
+                        str(pair.get("baseline_signal_id", "")),
+                        str(pair.get("target_signal_id", "")),
+                    ]
+                    for pair in pairs
+                    if isinstance(pair, dict)
+                ],
+            )
+        md += [
+            "",
+            "max-T 对显式频带族做双侧 max|t| 校正；表中 adjusted p 为 max-T 调整值，不是 FDR。",
+        ]
+        if paired is not None:
+            md += [
+                "默认 `paired_spectral` 段落是描述性心算−背景差值，"
+                "本段才是带明确对比、频带族和置换/枚举的推断结果；两者不可混用。",
+            ]
+        md += [""]
     return md
 
 
@@ -301,8 +1044,28 @@ class ExportReport(BaseCapability):
         bundle: dict[str, Any] = inputs["bundle"]
         title = params.get("title", "生理信号分析报告")
         plan = ctx.metadata.get("plan", {})
+        include_figures = bool(params.get("include_figures", True))
+        paired = paired_spectral(ctx.request, bundle)
+        qc_index: dict[str, Any] | None = None
+        qc_figure_index: dict[str, Any] | None = None
+        if len(ctx.request.signals) > 1:
+            qc_index = build_qc_record_index(ctx, bundle, paired)
+            if include_figures:
+                try:
+                    qc_figure_index = default_qc_figures(ctx, qc_index, include_figures=True)
+                except QcFiguresError as exc:
+                    ctx.metadata.setdefault("qc_figure_omissions", []).append(
+                        f"QC 异常附图未生成：{exc}"
+                    )
         markdown, html_text, rc, sections = _render(
-            ctx, title, bundle, plan, bool(params.get("include_figures", True))
+            ctx,
+            title,
+            bundle,
+            plan,
+            include_figures,
+            paired=paired,
+            qc_index=qc_index,
+            qc_figure_index=qc_figure_index,
         )
         if not _report_modality_matches(rc, ctx):
             raise ValueError(
@@ -311,8 +1074,8 @@ class ExportReport(BaseCapability):
             )
         md_path = Path(ctx.path("report.md"))
         html_path = Path(ctx.path("report.html"))
-        md_path.write_text(markdown, encoding="utf-8", newline="\n")
-        html_path.write_text(html_text, encoding="utf-8", newline="\n")
+        atomic_write_text(md_path, markdown)
+        atomic_write_text(html_path, html_text)
         report = ReportResult(
             markdown_path=str(md_path),
             html_path=str(html_path),
@@ -326,18 +1089,44 @@ class ExportReport(BaseCapability):
                 "delivery_reasons": (ctx.metadata.get("delivery") or {}).get("reasons", []),
                 "figure_index": ctx.metadata.get("figure_index", ""),
                 "paired_spectral": ctx.path("paired_spectral.json") if rc.paired else "",
+                "qc_record_index": ctx.path("qc_record_index.json") if qc_index else "",
+                "qc_figure_index": ctx.path("qc_figure_index.json") if qc_figure_index else "",
+                "qc_review_count": int((qc_index or {}).get("review_count", 0)),
+                "qc_figure_count": int((qc_figure_index or {}).get("figure_count", 0)),
+                "eeg_optional_delivery": dict(
+                    ctx.metadata.get("eeg_optional_delivery") or {}
+                ),
             },
         )
         return ModuleResult(outputs={"report": report})
 
 
-def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str, Any], include_figures: bool):
+def _render(
+    ctx: RunContext,
+    title: str,
+    bundle: dict[str, Any],
+    plan: dict[str, Any],
+    include_figures: bool,
+    *,
+    paired: dict[str, Any] | None = None,
+    qc_index: dict[str, Any] | None = None,
+    qc_figure_index: dict[str, Any] | None = None,
+):
     apply_style(font_size=8)
-    paired = paired_spectral(ctx.request, bundle)
+    if paired is None:
+        paired = paired_spectral(ctx.request, bundle)
     rc = build_report_context(ctx, bundle, plan, paired=paired)
     if paired is not None:
+        # Incomplete pairing is a real degraded analysis outcome; unlike a
+        # suppressed default illustration, it must remain visible to callers
+        # that still use the legacy success/failed status.
+        if paired.get("status") != "complete":
+            ctx.metadata["degraded"] = True
         path = Path(ctx.path("paired_spectral.json"))
-        path.write_text(json.dumps(paired, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        atomic_write_text(
+            path,
+            json.dumps(paired, ensure_ascii=False, indent=2, default=str) + "\n",
+        )
         paired["artifact_path"] = "paired_spectral.json"
         status = str(paired.get("status") or "incomplete")
         reasons = list(paired.get("reasons") or [])
@@ -370,6 +1159,8 @@ def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str,
             "reasons": reasons,
             "required": ["report"],
         }
+    optional_state = _optional_eeg_state(plan, bundle, ctx)
+    _apply_optional_eeg_delivery(optional_state, ctx)
     aami_notice = _aami_notice(ctx, bundle, plan)
     gallery, omissions = [], []
     if include_figures and paired is not None:
@@ -431,14 +1222,22 @@ def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str,
     if framework:
         rel = _rel(framework.path, ctx.workdir)
         md += [f"![kind:flow]({rel})", "", "### 图 1 | 研究流程与分析方法", ""]
-        md += [f"[图 1 矢量版]({_rel(framework.metadata['svg'],ctx.workdir)})", ""]
+        md += [f"[查看 SVG / 原图（图 1）]({_rel(framework.metadata['svg'],ctx.workdir)})", ""]
         md += [_methods_sentence(rc, ctx), ""]
     else:
         md += ["框架图未生成（include_figures=false）。", _methods_sentence(rc, ctx), ""]
 
-    md += _results_section(bundle, paired)
+    results_md = _results_section(bundle, paired)
+    md += results_md
     if paired is not None:
-        md += _paired_section(paired)
+        md += _paired_section(
+            paired,
+            [value for value in bundle.values() if isinstance(value, SpectralResult)],
+        )
+    optional_md = _optional_eeg_sections(bundle, ctx)
+    if optional_md and not results_md:
+        md += ["## 3. 主要结果：可选 EEG 分析", ""]
+    md += optional_md
     explain = _explain_section(bundle)
     if explain:
         md += explain
@@ -452,6 +1251,9 @@ def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str,
     curated: list[Figure] = []
     if include_figures:
         curated = gallery if paired is not None else _curated_figures(ctx, bundle, rc)
+        itpc_figure = _itpc_reference_figure(ctx, bundle, plan)
+        if itpc_figure is not None:
+            curated.append(itpc_figure)
         omissions.extend(ctx.metadata.get("figure_omissions", []))
         figure_index(ctx, [framework, *curated], omissions)
         ctx.metadata["figure_index"] = ctx.path("figure_index.json")
@@ -462,7 +1264,7 @@ def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str,
             alt = f"kind:{fig.kind}" if getattr(fig, "kind", "") else ""
             md += [f"![{alt}]({rel})", "", f"### 图 {i} | {fig.caption}", ""]
             if fig.metadata.get("svg"):
-                md += [f"[图 {i} 矢量版]({_rel(fig.metadata['svg'], ctx.workdir)})", ""]
+                md += [f"[查看 SVG / 原图（图 {i}）]({_rel(fig.metadata['svg'], ctx.workdir)})", ""]
 
     md += ["## 8. 溯源与可复现性", ""]
     md += ["### 表 | 溯源与可复现性", ""]
@@ -483,10 +1285,99 @@ def _render(ctx: RunContext, title: str, bundle: dict[str, Any], plan: dict[str,
         md += ["## 9. 符号与缩写", ""]
         md += symbols
         md += [""]
+    if qc_index is not None:
+        spectral_label = (
+            "DPSS"
+            if any(
+                isinstance(value, SpectralResult)
+                and str(value.method).startswith("multitaper")
+                for value in bundle.values()
+            )
+            else "Welch"
+        )
+        md += _qc_appendix_section(
+            ctx, qc_index, qc_figure_index, spectral_label=spectral_label
+        )
 
     markdown = _renumber_sections("\n".join(md))
     html_text = render_html(title, markdown, paired, flow_spec=flow_spec)
     return markdown, html_text, rc, _section_slugs(markdown)
+
+
+def _qc_appendix_section(
+    ctx: RunContext,
+    qc_index: dict[str, Any],
+    qc_figure_index: dict[str, Any] | None,
+    *,
+    spectral_label: str = "Welch",
+) -> list[str]:
+    """Keep the body gallery and the QC record/figure catalogue separate."""
+    records = qc_index.get("records") or []
+    review = [r for r in records if r.get("needs_review")]
+    generated = (qc_figure_index or {}).get("figures") or []
+    omissions = (qc_figure_index or {}).get("omissions") or []
+    lines = [
+        "## 10. QC 附录：逐记录数值与异常附图",
+        "",
+        "正文图集仍只包含正文模板选出的图；本附录单独保存全记录数值和"
+        "需复核记录的附图，不把 QC 图混入正文图集。",
+        "",
+        f"- 记录数：{len(records)}",
+        f"- 需复核记录：{len(review)}",
+        f"- 默认异常附图：{len(generated)}",
+        f"- [完整逐记录 QC 数值索引](qc_record_index.json)（含完整 {spectral_label} 频轴/PSD、"
+        "逐频带逐通道功率、QC、配对与来源；不依赖原始信号）",
+    ]
+    if qc_figure_index is not None:
+        lines.append("- [QC 异常图件索引](qc_figure_index.json)")
+    else:
+        lines.append("- 本次未生成 QC 图件索引（include_figures=false 或图件失败）。")
+    lines += [""]
+    if not review:
+        lines += ["未发现已有 QC 旗标或配对异常；默认不生成逐记录附图。完整模式可从"
+                  "已保存数值离线导出（`biosig qc-figures --mode all`）。", ""]
+        qc_omissions = list(ctx.metadata.get("qc_figure_omissions") or [])
+        if qc_omissions:
+            lines += ["QC 图件省略原因：", ""]
+            lines += [f"- {reason}" for reason in qc_omissions]
+            lines += [""]
+        return lines
+    lines += [
+        "### 表 | 需复核记录",
+        "",
+        "| 记录 | 受试者/条件 | QC 触发原因 | QC 图 |",
+        "|---|---|---|---|",
+    ]
+    for record in review:
+        sid = str(record.get("record_id", ""))
+        subject = str(record.get("subject_id", ""))
+        task = str(record.get("task", ""))
+        reasons = "；".join(str(x) for x in (record.get("review_reasons") or []))
+        links = [
+            f"[{item.get('kind')}]({item.get('png')})"
+            for item in generated
+            if str(item.get("record_id")) == sid
+        ]
+        lines.append(
+            f"| `{sid}` | {subject}/{task} | {reasons or '—'} | "
+            f"{'、'.join(links) if links else '未生成（缺少可用数值/坐标）'} |"
+        )
+    lines += [""]
+    qc_omissions = list(ctx.metadata.get("qc_figure_omissions") or [])
+    if omissions or qc_omissions:
+        lines += ["图件省略原因：", ""]
+        lines += [
+            f"- `{item.get('record_id', '')}` {item.get('kind', '')}: {item.get('reason', '')}"
+            for item in omissions
+        ]
+        lines += [f"- {reason}" for reason in qc_omissions]
+        lines += [""]
+    lines += [
+        "完整模式（全部记录、全部适用图型）请使用离线命令：",
+        "`biosig qc-figures --from-run <run> --out <new-dir> --mode all`。",
+        "",
+    ]
+    return lines
 
 
 def _renumber_sections(markdown: str) -> str:
@@ -591,8 +1482,9 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
     stats = [v for v in bundle.values() if isinstance(v, StatsResult)]
     model = models[0] if models else None
     descriptive = [s for s in stats if _is_descriptive_stats(s)]
-    inference = [s for s in stats if not _is_descriptive_stats(s)]
-    has_inference = bool(inference)
+    max_t = [s for s in stats if s.test == "max_t_paired"]
+    inference = [s for s in stats if not _is_descriptive_stats(s) and s.test != "max_t_paired"]
+    has_inference = bool(inference or max_t)
     spectra = [v for v in bundle.values() if isinstance(v, SpectralResult)]
     if model and has_inference:
         title = "模型性能、统计描述与推断" if descriptive else "模型性能与统计推断"
@@ -646,6 +1538,8 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
         md += _model_comparison_block(model)
     if descriptive:
         md += _descriptive_stats_block(descriptive)
+    if max_t:
+        md += _max_t_block(max_t, paired)
     if inference:
         tasks = [str((s.metadata or {}).get("task", "")) for s in inference]
         if len(inference) <= 8 and all(tasks):
@@ -1016,7 +1910,13 @@ def _curated_figures(ctx: RunContext, bundle: dict[str, Any], rc: ReportContext)
     figures: list[Figure] = []
     try:
         wave = _intermediate_wave_figure(ctx, rc)
-        figures.append(wave if wave is not None else _signal_processing_figure(ctx, rc))
+        if wave is not None:
+            figures.append(wave)
+        elif not (ctx.metadata.get("plan") or {}).get("steps"):
+            # Legacy/unit contexts without a plan can still use the
+            # representative illustrative figure.  A real run must never
+            # guess a processing chain when captured stages are missing.
+            figures.append(_signal_processing_figure(ctx, rc))
     except Exception as exc:
         ctx.metadata.setdefault("figure_omissions", []).append(f"处理示例未生成：{exc}")
     psd_figure = next((f for f in all_figures if f.kind == "psd"), None)
@@ -1043,21 +1943,86 @@ def _curated_figures(ctx: RunContext, bundle: dict[str, Any], rc: ReportContext)
 
 
 def _intermediate_wave_figure(ctx: RunContext, rc: ReportContext) -> Figure | None:
-    """Use the real captured processing stages for no-event EEG reports."""
+    """Draw the actual DAG chain ending at the main spectrum input."""
     if rc.modality != "EEG":
         return None
-    sources = ctx.metadata.get("_figure_sources", {})
-    for signal_id, rec in sources.items():
-        fig = _wave(rec, signal_id)
-        if fig is None:
+    records = ctx.metadata.get("_figure_stage_records", {}) or {}
+    plan_steps = (ctx.metadata.get("plan") or {}).get("steps") or []
+    if not records and not plan_steps:
+        # Unit/legacy contexts that only provide the old capability-keyed map.
+        for signal_id, rec in (ctx.metadata.get("_figure_sources") or {}).items():
+            fig = _wave(rec, signal_id)
+            if fig is None:
+                continue
+            stages = [v.get("step", "") for v in rec.values()]
+            paths = save_figure(fig, ctx.path("figures", f"fig2_wave_{signal_id}"))
+            return Figure(
+                paths["png"],
+                f"{signal_id} 真实处理中间记录（4 s；单位按数据实际单位；无事件）",
+                "wave",
+                {"svg": paths["svg"], "signal_ids": [signal_id], "modality": "EEG", "source_steps": stages},
+            )
+        return None
+    missing_all: list[str] = []
+    for item in ctx.metadata.get("signals") or []:
+        signal_id = str(item.get("signal_id") or "")
+        if not signal_id:
             continue
-        stages = [v.get("step", "") for v in rec.values()]
+        chain, missing = trace_processing_chain(ctx, signal_id)
+        if len(chain) < 2 or missing:
+            missing_all.extend(missing)
+            continue
+        fig = _wave_chain(chain, signal_id)
+        if fig is None:
+            missing_all.append(f"{signal_id}: 处理阶段不一致")
+            continue
+        first = chain[0]
+        duration = len(first["samples"]) / float(first["fs"])
+        event_count = _event_count(ctx, signal_id)
+        if event_count is None:
+            event_text = "事件数未知"
+        elif event_count == 0:
+            event_text = "无事件"
+        else:
+            event_text = f"{event_count} 个事件"
+        stage_text = " / ".join(STAGES[item["capability"]] for item in chain)
+        ica_entry = next(
+            (item for item in chain if item.get("capability") == "artifact.ica"),
+            None,
+        )
+        ica_removed = (
+            len(
+                ((ica_entry or {}).get("components") or {}).get(
+                    "removed_components"
+                )
+                or []
+            )
+            if ica_entry is not None
+            else None
+        )
+        ica_text = (
+            f"；ICA 实际剔除 {ica_removed} 个成分"
+            if ica_removed is not None
+            else ""
+        )
         paths = save_figure(fig, ctx.path("figures", f"fig2_wave_{signal_id}"))
         return Figure(
             paths["png"],
-            f"{signal_id} 真实处理中间记录（4 s；原始/滤波/参考/ICA；单位按数据实际单位；无事件）",
+            f"{signal_id} 真实处理中间记录（前 {duration:g} 秒截取；{stage_text}；"
+            f"单位按数据实际单位；{event_text}；图未叠加事件标记{ica_text}）",
             "wave",
-            {"svg": paths["svg"], "signal_ids": [signal_id], "modality": "EEG", "source_steps": stages},
+            {
+                "svg": paths["svg"],
+                "signal_ids": [signal_id],
+                "modality": "EEG",
+                "source_steps": [item["step"] for item in chain],
+            },
+        )
+    if not missing_all:
+        missing_all.append("无可用主谱信号链")
+    if missing_all:
+        ctx.metadata.setdefault("figure_omissions", []).append(
+            "处理示例未生成：" + "；".join(sorted(set(missing_all)))
         )
     return None
 
@@ -1137,7 +2102,8 @@ def _eeg_processing_figure(ctx: RunContext, raw, rc: ReportContext) -> Figure:
     ax.set_xlim(0, min(60.0, raw.sfreq / 2))
     ax.set_xlabel("Frequency (Hz)")
     ax.set_ylabel("PSD (uV²/Hz)")
-    ax.set_title("PSD (Welch)")
+    dpss_active = "DPSS" in rc.analysis_type
+    ax.set_title("PSD (Welch reference)" if dpss_active else "PSD (Welch)")
     ax = axes[1, 1]
     events = list(getattr(raw, "events", []) or [])
     if events and raw.n_samples > int(0.8 * raw.sfreq):
@@ -1168,7 +2134,7 @@ def _eeg_processing_figure(ctx: RunContext, raw, rc: ReportContext) -> Figure:
     caption = (
         f"EEG 信号处理链（{ch}；{rc.channels} 通道；{raw.sfreq:g} Hz；"
         f"a 原始、b 1–45 Hz 带通{' + 50 Hz 陷波' if notch_applied else '（未做 50 Hz 陷波，Nyquist ≤ 50 Hz）'}、"
-        f"c Welch PSD、d {'事件锁时平均，n=' + str(rc.events) if rc.events else '无事件标注（未生成 ERP）'}；"
+        f"c Welch PSD{'（参考；实际静态谱见 DPSS 结果）' if dpss_active else ''}、d {'事件锁时平均，n=' + str(rc.events) if rc.events else '无事件标注（未生成 ERP）'}；"
         + ("仅展示原始/滤波/PSD/ERP）" if rc.events else "仅展示原始/滤波/PSD；本数据无事件，ERP 不适用）")
     )
     return _save_report_figure(ctx, fig, "fig2_signal_processing", caption, {"modality": rc.modality})
@@ -1430,16 +2396,26 @@ def _save_report_figure(ctx: RunContext, fig, name: str, caption: str, metadata:
 
 
 def _framework_figure(ctx: RunContext, rc: ReportContext, flow_spec=None) -> Figure:
-    from ..flow_figure import draw_flow
+    from ..flow_figure import draw_dag_flow, draw_flow
 
     header, lanes = flow_spec if flow_spec is not None else build_flow_spec(ctx, rc)
-    fig = draw_flow(header, lanes)
+    graph = build_flow_graph(ctx, rc)
+    fig = draw_dag_flow(graph) if graph is not None else draw_flow(header, lanes)
+    signal_ids = [
+        str(item.get("signal_id"))
+        for item in (ctx.metadata.get("signals") or [])
+        if isinstance(item, dict) and item.get("signal_id")
+    ]
     return _save_report_figure(
         ctx,
         fig,
         "fig1_framework",
         f"实际执行流程（{header}）",
-        {"modality": rc.modality},
+        {
+            "modality": rc.modality,
+            "signal_ids": signal_ids,
+            "source_steps": flow_source_steps(rc, ctx),
+        },
     )
 
 

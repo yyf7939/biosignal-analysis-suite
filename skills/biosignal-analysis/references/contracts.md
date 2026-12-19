@@ -135,12 +135,29 @@ Only the selector writes this structure. Authors do not hand-edit plans.
 - request, plan, steps (status/elapsed/error/warnings/metrics/outputs);
 - artifacts map;
 - `status` (`success`/`failed`);
+- `delivery_status` (`complete`/`partial`/`incomplete`) and `delivery_reasons`;
 - `outputs` (name → `step.port`);
 - environment (python/numpy/scipy/sklearn/matplotlib);
 - ruleset version/hash;
+- provenance and `provenance_sha256`;
 - notes.
 
 Step statuses: `pending | running | success | skipped | failed`.
+
+Large arrays are not embedded in these JSON documents. They live once under
+`blobs/<sha256>.npy`; a JSON value with `__array_ref__` carries the relative
+path, dtype, shape, size and SHA-256. `run_state.json` records the atomic step
+checkpoints and the data needed for `--resume`; it is not a substitute for
+`manifest.json`/`results.json` and must not be used to reconstruct outputs from
+summaries.
+
+`qc_record_index.json` is the complete per-record QC catalogue for paired/
+multi-record runs: full Welch freq/PSD and band-power refs, QC flags/metrics,
+electrode positions, pairing and source step IDs. `qc_figure_index.json` is a
+separate catalogue of optional per-record PSD/topomap files; the body
+`figure_index.json` never contains those QC files. Export it offline with
+`biosig qc-figures --from-run ... --out ... --mode all` (or default abnormal
+review mode).
 
 ## Extending a capability
 

@@ -108,7 +108,7 @@ def _markdown(*, aami: bool) -> str:
         "",
         "### 图 1 | 研究流程与分析方法",
         "",
-        "[图 1 矢量版](figures/fig1_framework.svg)",
+        "[查看 SVG / 原图（图 1）](figures/fig1_framework.svg)",
         "",
         "输入为 EEG，2 通道，100 Hz，0 个事件。",
         "",
@@ -127,7 +127,7 @@ def _markdown(*, aami: bool) -> str:
         "",
         "### 图 2 | 功率谱",
         "",
-        "[图 2 矢量版](figures/fig2_psd.svg)",
+        "[查看 SVG / 原图（图 2）](figures/fig2_psd.svg)",
         "",
     ]
     return "\n".join(lines)

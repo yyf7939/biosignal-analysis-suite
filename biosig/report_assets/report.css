@@ -35,6 +35,13 @@ section.chapter figure.figure-topomap img,
 section.chapter figure.figure-electrodes img {width:100%;max-width:100%}
 section.chapter figure .figure-link {display:block;line-height:0}
 section.chapter figure .figure-link:hover img {border-color:var(--teal)}
+section.chapter p a[href$=".svg"] {
+  display:inline-block;margin:2px 0 14px;padding:6px 10px;border:1px solid var(--line);
+  border-radius:4px;color:var(--teal);font-size:12px;font-weight:600;text-decoration:none;
+}
+section.chapter p a[href$=".svg"]:hover {
+  border-color:var(--teal);background:#eef6f4;
+}
 section.chapter figure.figure-flow .flow-mobile {display:none}
 section.chapter figure.figure-flow .flow-mobile-header {
   color:var(--ink);font-weight:600;font-size:12px;line-height:1.45;margin:0 0 14px;

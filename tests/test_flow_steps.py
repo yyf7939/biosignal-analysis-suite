@@ -4,7 +4,7 @@ import unittest
 
 from biosig.capabilities.report import ReportContext
 from biosig.contracts import RunContext
-from biosig.flow_steps import build_flow_spec, method_steps
+from biosig.flow_steps import build_flow_graph, build_flow_spec, flow_source_steps, method_steps
 
 
 def _ctx(plan_steps, signals, modality="EEG", executed=None, executed_step_ids=None):
@@ -46,6 +46,93 @@ def _step(step_id, capability, inputs=None, params=None):
 
 
 class FlowStepsTests(unittest.TestCase):
+    def test_real_dag_branches_use_inputs_and_keep_parent_paths(self):
+        steps = [
+            _step("q", "qc.signal_quality", {"signal": "source:eeg"}),
+            _step("bp", "filter.bandpass", {"signal": "q.signal"}, {"l_freq": 0.5, "h_freq": 45.0}),
+            _step("notch", "filter.notch", {"signal": "bp.signal"}, {"freq": 50.0}),
+            _step("ref", "preprocess.reference", {"signal": "notch.signal"}),
+            _step("ica", "artifact.ica", {"signal": "ref.signal"}),
+            _step("spec", "tf.multitaper", {"signal": "ica.signal"}, {"nw": 3, "k": 5}),
+            _step("epoch", "epoch.events", {"signal": "ica.signal"}),
+            _step("itpc", "tf.itpc", {"epochs": "epoch.epochs"}),
+            _step("dfa_bp", "filter.bandpass", {"signal": "ica.signal"}, {"l_freq": 8.0, "h_freq": 13.0}),
+            _step("hilbert", "tf.hilbert", {"signal": "dfa_bp.signal"}),
+            _step("dfa", "feature.dfa", {"signal": "hilbert.signal"}),
+        ]
+        ctx = _ctx(steps, [{"signal_id": "eeg", "modality": "EEG"}])
+        rc = _rc(steps)
+        _, lanes = build_flow_spec(ctx, rc)
+        self.assertEqual(len(lanes), 3)
+        labels = [label for label, _ in lanes]
+        self.assertTrue(any("DPSS" in label for label in labels))
+        self.assertTrue(any("ITPC" in label for label in labels))
+        self.assertTrue(any("DFA" in label for label in labels))
+        paths = [[name for name, _ in nodes] for _, nodes in lanes]
+        self.assertTrue(all(path[:6] == ["EEG", "质量检查", "带通滤波", "工频陷波", "重参考", "ICA去伪迹"] for path in paths))
+        self.assertIn("ITPC", [name for name, _ in lanes[1][1]])
+        self.assertEqual(flow_source_steps(rc, ctx)[-3:], ["dfa_bp", "hilbert", "dfa"])
+
+    def test_paired_flow_summary_and_max_t_are_parallel_after_dpss(self):
+        base = [
+            _step("q", "qc.signal_quality", {"signal": "source:eeg"}),
+            _step("bp", "filter.bandpass", {"signal": "q.signal"}, {"l_freq": 0.5, "h_freq": 45.0}),
+            _step("notch", "filter.notch", {"signal": "bp.signal"}, {"freq": 50.0}),
+            _step("ref", "preprocess.reference", {"signal": "notch.signal"}),
+            _step("ica", "artifact.ica", {"signal": "ref.signal"}),
+            _step("spec", "tf.multitaper", {"signal": "ica.signal"}, {"nw": 3, "k": 5}),
+            _step("epoch", "epoch.events", {"signal": "ica.signal"}),
+            _step("itpc", "tf.itpc", {"epochs": "epoch.epochs"}),
+        ]
+        ctx = _ctx(base, [{"signal_id": "eeg", "modality": "EEG"}])
+        rc = _rc(base, paired=True, paired_status="complete")
+        _, lanes = build_flow_spec(ctx, rc)
+        labels = [label for label, _ in lanes]
+        self.assertTrue(any("配对描述汇总" in label for label in labels))
+        self.assertTrue(any("ITPC" in label for label in labels))
+        self.assertFalse(any("max-T" in label for label in labels))
+        summary_lane = next(nodes for label, nodes in lanes if "配对描述汇总" in label)
+        self.assertEqual(summary_lane[-1][0], "配对描述汇总")
+        self.assertIn("报告阶段派生", summary_lane[-1][1])
+        graph = build_flow_graph(ctx, rc)
+        self.assertIsNotNone(graph)
+        self.assertEqual(graph["root"], "synthetic:input")
+        self.assertEqual(
+            len([node for node in graph["nodes"].values() if node["name"] == "质量检查"]),
+            1,
+        )
+        self.assertTrue(
+            any("配对描述汇总" in item["label"] for item in graph["terminals"])
+        )
+
+        with_max_t = base + [
+            _step("maxt", "stats.max_t", {"bundle": "bundle.collect"}),
+        ]
+        ctx2 = _ctx(with_max_t, [{"signal_id": "eeg", "modality": "EEG"}])
+        rc2 = _rc(with_max_t, paired=True, paired_status="complete")
+        _, lanes2 = build_flow_spec(ctx2, rc2)
+        max_lanes = [(label, nodes) for label, nodes in lanes2 if "max-T" in label]
+        self.assertEqual(len(max_lanes), 1)
+        self.assertEqual(max_lanes[0][1][-1][0], "max-T")
+        self.assertNotIn("配对描述汇总", [name for name, _ in max_lanes[0][1]])
+        summary_lanes2 = [
+            (label, nodes) for label, nodes in lanes2 if "配对描述汇总" in label
+        ]
+        self.assertEqual(len(summary_lanes2), 1)
+        self.assertEqual(summary_lanes2[0][1][-1][0], "配对描述汇总")
+        self.assertEqual(flow_source_steps(rc2, ctx2)[-1], "maxt")
+        graph2 = build_flow_graph(ctx2, rc2)
+        self.assertIsNotNone(graph2)
+        children = {
+            parent: [child for source, child in graph2["edges"] if source == parent]
+            for parent in graph2["nodes"]
+        }
+        self.assertIn("spec", children)
+        self.assertEqual(
+            {graph2["nodes"][child]["name"] for child in children["spec"]},
+            {"max-T", "配对描述汇总"},
+        )
+
     def test_single_lane_dedupes_and_skips_helpers(self):
         steps = [
             _step("q1", "qc.signal_quality", {"signal": "source:eeg"}),

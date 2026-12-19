@@ -240,6 +240,507 @@ def draw_flow(header: str, lanes: list[tuple[str, list[tuple[str, str]]]]) -> Fi
     return fig
 
 
+def _draw_dag_flow_horizontal(graph: dict) -> Figure:
+    """Draw a shared-trunk DAG with real forks after shared parent nodes.
+
+    This is reserved for graphs that actually branch.  Linear workflows keep
+    using :func:`draw_flow`; the shared trunk is drawn exactly once and every
+    branch leaves its actual parent node.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import PathPatch
+
+    if not isinstance(graph, dict):
+        raise TypeError("graph must be a dictionary from build_flow_graph")
+    nodes = graph.get("nodes") or {}
+    edges = graph.get("edges") or []
+    terminals = graph.get("terminals") or []
+    root = graph.get("root")
+    if root not in nodes or not terminals:
+        raise ValueError("DAG graph needs a root and terminal nodes")
+
+    title = _ellipsise(" ".join(str(graph.get("header", "")).split()), _CANVAS_WIDTH - 0.28, _HEADER_SIZE)
+    width = _CANVAS_WIDTH
+    lane_gap = 1.65
+    top_margin = 0.45
+    bottom_margin = 1.00
+    header_zone = _HEADER_ZONE
+    terminal_indices = set(range(len(terminals)))
+    shared_nodes = [
+        node_id
+        for node_id, indices in (graph.get("descendants") or {}).items()
+        if len(indices) > 1 and indices != terminal_indices
+    ]
+    junction_count = 1 if shared_nodes else 0
+    rows_below = junction_count + len(terminals)
+    height = (
+        header_zone
+        + top_margin
+        + rows_below * lane_gap
+        + bottom_margin
+    )
+    top_y = height - header_zone - top_margin
+    terminal_top = top_y - (junction_count + 1) * lane_gap
+    lane_y = {
+        item["id"]: terminal_top - index * lane_gap
+        for index, item in enumerate(terminals)
+    }
+    junction_y = top_y - lane_gap if junction_count else top_y
+
+    depths = graph.get("depth") or {}
+    max_depth = max([int(value) for value in depths.values()] or [0])
+    x_start = 0.85
+    x_end = width - 0.35
+    pitch = (x_end - x_start) / max(1, max_depth)
+    text_width = max(0.58, min(1.12, pitch - 0.12))
+    x_of = {
+        node_id: x_start + int(depths.get(node_id, 0)) * pitch
+        for node_id in nodes
+    }
+
+    descendants = graph.get("descendants") or {}
+    y_of: dict[str, float] = {}
+    for node_id in nodes:
+        indices = descendants.get(
+            node_id,
+            {
+                index
+                for index, candidate in enumerate(terminals)
+                if candidate["id"] == node_id
+            },
+        )
+        if indices == terminal_indices:
+            y_of[node_id] = top_y
+        elif len(indices) > 1:
+            y_of[node_id] = junction_y
+        elif indices:
+            y_of[node_id] = lane_y[terminals[next(iter(indices))]["id"]]
+        else:
+            y_of[node_id] = top_y
+
+    fig = plt.figure(figsize=(width, height), facecolor=_WHITE, FigureClass=_FlowFigure)
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_xlim(0.0, width)
+    ax.set_ylim(0.0, height)
+    ax.set_aspect("equal", adjustable="box", anchor="C")
+    ax.set_axis_off()
+    ax.set_in_layout(False)
+    ax.set_facecolor("none")
+
+    _add_text(
+        ax,
+        0.13,
+        height - _HEADER_TOP,
+        title,
+        size=_HEADER_SIZE,
+        color=_INK,
+        weight="bold",
+        ha="left",
+        va="top",
+        gid="flow:header",
+    )
+    rule = ax.plot(
+        [0.10, width - 0.10],
+        [height - 0.35, height - 0.35],
+        color=_RULE,
+        linewidth=0.65,
+        solid_capstyle="round",
+        zorder=0,
+    )[0]
+    rule.set_gid("flow:rule")
+
+    for parent, child in edges:
+        if parent not in x_of or child not in x_of:
+            continue
+        xp, yp = x_of[parent], y_of[parent]
+        xc, yc = x_of[child], y_of[child]
+        if abs(yp - yc) < 1e-6:
+            vertices = [(xp + _CIRCLE_R, yp), (xc - _CIRCLE_R, yc)]
+            codes = [Path.MOVETO, Path.LINETO]
+        else:
+            route_x = xp + max(_CIRCLE_R + 0.10, text_width / 2.0 + 0.10)
+            vertices = [
+                (xp + _CIRCLE_R, yp),
+                (route_x, yp),
+                (route_x, yc),
+                (xc - _CIRCLE_R, yc),
+            ]
+            codes = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO]
+        edge = PathPatch(
+            Path(vertices, codes),
+            fill=False,
+            edgecolor=_CONNECTOR,
+            linewidth=0.9,
+            capstyle="round",
+            zorder=1,
+        )
+        edge.set_gid(f"flow:dag-edge:{parent}:{child}")
+        ax.add_patch(edge)
+
+    numbering = graph.get("numbering") or {}
+    for node_id, node in nodes.items():
+        x = x_of[node_id]
+        y = y_of[node_id]
+        circle = Circle(
+            (x, y),
+            radius=_CIRCLE_R,
+            facecolor=_TEAL,
+            edgecolor=_WHITE,
+            linewidth=0.9,
+            zorder=3,
+            clip_on=False,
+        )
+        circle.set_gid(f"flow:dag-node:{node_id}")
+        ax.add_patch(circle)
+        _add_text(
+            ax,
+            x,
+            y,
+            str(numbering.get(node_id, "")),
+            size=_NUMBER_SIZE,
+            color=_WHITE,
+            weight="bold",
+            ha="center",
+            va="center",
+            gid=f"flow:dag-number:{node_id}",
+            zorder=4,
+        )
+        name_lines = _wrap_text(str(node.get("name", "")), text_width, _NAME_SIZE)
+        detail_lines = _wrap_text(str(node.get("detail", "")), text_width, _DETAIL_SIZE)
+        text_top = y - _CIRCLE_R - _TEXT_GAP
+        for line_index, line in enumerate(name_lines):
+            _add_text(
+                ax,
+                x,
+                text_top - line_index * _NAME_STEP,
+                line,
+                size=_NAME_SIZE,
+                color=_NAME_BLUE,
+                ha="center",
+                va="top",
+                gid=f"flow:dag-name:{node_id}:{line_index}",
+            )
+        if detail_lines:
+            detail_top = text_top - len(name_lines) * _NAME_STEP - _DETAIL_GAP
+            for line_index, line in enumerate(detail_lines):
+                _add_text(
+                    ax,
+                    x,
+                    detail_top - line_index * _DETAIL_STEP,
+                    line,
+                    size=_DETAIL_SIZE,
+                    color=_DETAIL_GREY,
+                    ha="center",
+                    va="top",
+                    gid=f"flow:dag-detail:{node_id}:{line_index}",
+                )
+
+    for index, terminal in enumerate(terminals):
+        label = str(terminal.get("label", ""))
+        if not label:
+            continue
+        label_x = 0.10
+        label_width = 3.15
+        label_lines = _wrap_text(label, label_width, _BRANCH_SIZE)
+        label_y = (
+            lane_y[terminal["id"]]
+            + 0.18
+            + max(0, len(label_lines) - 1) * _DETAIL_STEP
+        )
+        for line_index, line in enumerate(label_lines):
+            _add_text(
+                ax,
+                label_x,
+                label_y - line_index * _DETAIL_STEP,
+                line,
+                size=_BRANCH_SIZE,
+                color=_BRANCH_GREY,
+                weight="bold",
+                ha="left",
+                va="bottom",
+                gid=f"flow:dag-branch:{index}:{line_index}",
+            )
+    return fig
+
+
+def draw_dag_flow(graph: dict) -> Figure:
+    """Draw a compact DAG with a vertical shared trunk and right-hand branches."""
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import PathPatch
+
+    if not isinstance(graph, dict):
+        raise TypeError("graph must be a dictionary from build_flow_graph")
+    nodes = graph.get("nodes") or {}
+    edges = graph.get("edges") or []
+    terminals = graph.get("terminals") or []
+    root = graph.get("root")
+    if root not in nodes or not terminals:
+        raise ValueError("DAG graph needs a root and terminal nodes")
+
+    terminal_indices = set(range(len(terminals)))
+    descendants = graph.get("descendants") or {}
+    depths = graph.get("depth") or {}
+    trunk_ids = [
+        node_id
+        for node_id, indices in descendants.items()
+        if indices == terminal_indices
+    ]
+    trunk_ids.sort(key=lambda node_id: int(depths.get(node_id, 0)))
+    trunk_set = set(trunk_ids)
+    if not trunk_ids:
+        return _draw_dag_flow_horizontal(graph)
+
+    width = _CANVAS_WIDTH
+    top_margin = 0.50
+    bottom_margin = 1.00
+    trunk_gap = 0.82
+    lane_gap = 1.65
+    content_height = max(
+        (len(trunk_ids) - 1) * trunk_gap,
+        1.0 + (len(terminals) - 1) * lane_gap,
+    )
+    height = _HEADER_ZONE + top_margin + content_height + bottom_margin
+    trunk_top = height - _HEADER_ZONE - top_margin
+    trunk_y = {
+        node_id: trunk_top - index * trunk_gap
+        for index, node_id in enumerate(trunk_ids)
+    }
+    lane_top = trunk_top - 1.0
+    lane_y = {
+        item["id"]: lane_top - index * lane_gap
+        for index, item in enumerate(terminals)
+    }
+    trunk_depth = max(int(depths.get(node_id, 0)) for node_id in trunk_ids)
+    branch_x_start = 4.35
+    branch_pitch = 1.30
+    x_of: dict[str, float] = {node_id: 0.95 for node_id in trunk_ids}
+    for node_id in nodes:
+        if node_id in trunk_set:
+            continue
+        level = max(0, int(depths.get(node_id, 0)) - trunk_depth - 1)
+        x_of[node_id] = branch_x_start + level * branch_pitch
+
+    y_of: dict[str, float] = {}
+    for node_id in nodes:
+        if node_id in trunk_set:
+            y_of[node_id] = trunk_y[node_id]
+            continue
+        indices = descendants.get(
+            node_id,
+            {
+                index
+                for index, item in enumerate(terminals)
+                if item["id"] == node_id
+            },
+        )
+        if len(indices) > 1:
+            y_of[node_id] = sum(
+                lane_y[terminals[index]["id"]] for index in indices
+            ) / len(indices)
+        elif indices:
+            y_of[node_id] = lane_y[terminals[next(iter(indices))]["id"]]
+        else:
+            y_of[node_id] = lane_top
+
+    fig = plt.figure(figsize=(width, height), facecolor=_WHITE, FigureClass=_FlowFigure)
+    ax = fig.add_axes([0.0, 0.0, 1.0, 1.0])
+    ax.set_xlim(0.0, width)
+    ax.set_ylim(0.0, height)
+    ax.set_aspect("equal", adjustable="box", anchor="C")
+    ax.set_axis_off()
+    ax.set_in_layout(False)
+    ax.set_facecolor("none")
+    title = _ellipsise(
+        " ".join(str(graph.get("header", "")).split()),
+        _CANVAS_WIDTH - 0.28,
+        _HEADER_SIZE,
+    )
+    _add_text(
+        ax,
+        0.13,
+        height - _HEADER_TOP,
+        title,
+        size=_HEADER_SIZE,
+        color=_INK,
+        weight="bold",
+        ha="left",
+        va="top",
+        gid="flow:header",
+    )
+    rule = ax.plot(
+        [0.10, width - 0.10],
+        [height - 0.35, height - 0.35],
+        color=_RULE,
+        linewidth=0.65,
+        solid_capstyle="round",
+        zorder=0,
+    )[0]
+    rule.set_gid("flow:rule")
+
+    for parent, child in edges:
+        if parent not in x_of or child not in x_of:
+            continue
+        xp, yp = x_of[parent], y_of[parent]
+        xc, yc = x_of[child], y_of[child]
+        if parent in trunk_set and child in trunk_set:
+            vertices = [(xp, yp - _CIRCLE_R), (xc, yc + _CIRCLE_R)]
+            codes = [Path.MOVETO, Path.LINETO]
+        elif parent in trunk_set:
+            route_x = 2.50
+            vertices = [
+                (xp, yp - _CIRCLE_R),
+                (xp, yp - _CIRCLE_R - 0.16),
+                (route_x, yp - _CIRCLE_R - 0.16),
+                (route_x, yc),
+                (xc - _CIRCLE_R, yc),
+            ]
+            codes = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO, Path.LINETO]
+        elif abs(yp - yc) < 1e-6:
+            vertices = [(xp + _CIRCLE_R, yp), (xc - _CIRCLE_R, yc)]
+            codes = [Path.MOVETO, Path.LINETO]
+        else:
+            route_x = xp + max(_CIRCLE_R + 0.12, 0.55 + 0.12)
+            vertices = [
+                (xp + _CIRCLE_R, yp),
+                (route_x, yp),
+                (route_x, yc),
+                (xc - _CIRCLE_R, yc),
+            ]
+            codes = [Path.MOVETO, Path.LINETO, Path.LINETO, Path.LINETO]
+        edge = PathPatch(
+            Path(vertices, codes),
+            fill=False,
+            edgecolor=_CONNECTOR,
+            linewidth=0.9,
+            capstyle="round",
+            zorder=1,
+        )
+        edge.set_gid(f"flow:dag-edge:{parent}:{child}")
+        ax.add_patch(edge)
+
+    numbering = graph.get("numbering") or {}
+    for node_id, node in nodes.items():
+        x = x_of[node_id]
+        y = y_of[node_id]
+        circle = Circle(
+            (x, y),
+            radius=_CIRCLE_R,
+            facecolor=_TEAL,
+            edgecolor=_WHITE,
+            linewidth=0.9,
+            zorder=3,
+            clip_on=False,
+        )
+        circle.set_gid(f"flow:dag-node:{node_id}")
+        ax.add_patch(circle)
+        _add_text(
+            ax,
+            x,
+            y,
+            str(numbering.get(node_id, "")),
+            size=_NUMBER_SIZE,
+            color=_WHITE,
+            weight="bold",
+            ha="center",
+            va="center",
+            gid=f"flow:dag-number:{node_id}",
+            zorder=4,
+        )
+        if node_id in trunk_set:
+            name_lines = _wrap_text(str(node.get("name", "")), 1.28, _NAME_SIZE)
+            detail_lines = _wrap_text(str(node.get("detail", "")), 1.28, _DETAIL_SIZE)
+            top = y + 0.04
+            for line_index, line in enumerate(name_lines):
+                _add_text(
+                    ax,
+                    x + 0.28,
+                    top - line_index * _NAME_STEP,
+                    line,
+                    size=_NAME_SIZE,
+                    color=_NAME_BLUE,
+                    ha="left",
+                    va="top",
+                    gid=f"flow:dag-name:{node_id}:{line_index}",
+                )
+            detail_top = top - len(name_lines) * _NAME_STEP - 0.02
+            for line_index, line in enumerate(detail_lines):
+                _add_text(
+                    ax,
+                    x + 0.28,
+                    detail_top - line_index * _DETAIL_STEP,
+                    line,
+                    size=_DETAIL_SIZE,
+                    color=_DETAIL_GREY,
+                    ha="left",
+                    va="top",
+                    gid=f"flow:dag-detail:{node_id}:{line_index}",
+                )
+        else:
+            name_lines = _wrap_text(str(node.get("name", "")), 1.10, _NAME_SIZE)
+            detail_lines = _wrap_text(str(node.get("detail", "")), 1.10, _DETAIL_SIZE)
+            text_top = y - _CIRCLE_R - _TEXT_GAP
+            for line_index, line in enumerate(name_lines):
+                _add_text(
+                    ax,
+                    x,
+                    text_top - line_index * _NAME_STEP,
+                    line,
+                    size=_NAME_SIZE,
+                    color=_NAME_BLUE,
+                    ha="center",
+                    va="top",
+                    gid=f"flow:dag-name:{node_id}:{line_index}",
+                )
+            if detail_lines:
+                detail_top = text_top - len(name_lines) * _NAME_STEP - _DETAIL_GAP
+                for line_index, line in enumerate(detail_lines):
+                    _add_text(
+                        ax,
+                        x,
+                        detail_top - line_index * _DETAIL_STEP,
+                        line,
+                        size=_DETAIL_SIZE,
+                        color=_DETAIL_GREY,
+                        ha="center",
+                        va="top",
+                        gid=f"flow:dag-detail:{node_id}:{line_index}",
+                    )
+
+    for index, terminal in enumerate(terminals):
+        label = str(terminal.get("label", ""))
+        if not label:
+            continue
+        branch_start = terminal.get("branch_start") or terminal["id"]
+        label_x = x_of.get(branch_start, 2.62)
+        if terminal["id"] == "synthetic:paired_summary":
+            label_x = x_of[branch_start] + 0.30
+            label_width = max(1.5, width - label_x - 0.15)
+            label_ha = "left"
+        else:
+            label_width = 2.45
+            label_ha = "center"
+        label_lines = _wrap_text(label, label_width, _BRANCH_SIZE)
+        label_y = (
+            lane_y[terminal["id"]]
+            + 0.28
+            + max(0, len(label_lines) - 1) * _DETAIL_STEP
+        )
+        for line_index, line in enumerate(label_lines):
+            _add_text(
+                ax,
+                label_x,
+                label_y - line_index * _DETAIL_STEP,
+                line,
+                size=_BRANCH_SIZE,
+                color=_BRANCH_GREY,
+                weight="bold",
+                ha=label_ha,
+                va="bottom",
+                gid=f"flow:dag-branch:{index}:{line_index}",
+            )
+    return fig
+
+
 def _normalise(
     header: str,
     lanes: list[tuple[str, list[tuple[str, str]]]],

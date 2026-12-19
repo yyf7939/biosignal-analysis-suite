@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=1100">
+<title>EEG 示例</title>
+<style>
+body{margin:0;background:#f5f7f8;color:#16233b;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1040px;margin:0 auto;padding:42px 28px 64px}
+h1{font-size:28px;margin:0 0 8px} .sub{color:#526675;margin:0 0 24px}
+.panel{background:#fff;border:1px solid #dce3e5;border-radius:10px;padding:20px 24px;margin:18px 0}
+table{border-collapse:collapse;min-width:360px} th,td{text-align:left;padding:5px 18px 5px 0;border-bottom:1px solid #edf0f2}
+th{color:#526675;font-weight:500} .figure-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
+figure{margin:0;background:#fff;border:1px solid #dce3e5;border-radius:10px;overflow:hidden}
+figure img{display:block;width:100%;height:auto} figcaption{padding:10px 13px;font-size:13px}
+.source{display:block;color:#6d7d88;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px;word-break:break-word;margin-top:4px}
+a{color:#0f6b73} .back{font-size:13px} .note{color:#526675;font-size:13px}
+</style></head><body><main>
+<p class="back"><a href="index.html">← 三个模态预览</a></p>
+<h1>EEG 示例</h1>
+<p class="sub">合成数据示例 · 桌面报告 · 数值来自实际运行产物</p>
+<div class="panel"><table><tr><th>状态</th><td>success / complete</td></tr><tr><th>n_events</th><td>40</td></tr><tr><th>alpha_mean_uv2</th><td>10.8342</td></tr><tr><th>alpha_max_uv2</th><td>24.3235</td></tr></table></div>
+<div class="panel"><h2>默认出图</h2><div class="figure-grid">
+            <figure>
+              <img src="assets/eeg/01_topomap.jpg" alt="topomap">
+              <figcaption>
+                <strong>topomap</strong> · eeg01 的 Welch alpha [8, 13) Hz 频带功率；仅显示 8 个已知位置的电极（FP1, FP2, C3, C4, T7, T8, O1, O2）；电极坐标为示意图、未做空间插值；本图独立色标 0–24.3235 µV²，不与其他图共用色标；积分区间 alpha [8, 13) Hz 包含 8 Hz、不包含 13 Hz（频率网格含 13 Hz，但该端点不进入积分）
+                <span class="source">Source: three_modalities_eeg_tf_welch_06, three_modalities_eeg_viz_topomap_08</span>
+              </figcaption>
+            </figure>
+            <figure>
+              <img src="assets/eeg/02_psd.jpg" alt="psd">
+              <figcaption>
+                <strong>psd</strong> · eeg01 的 Welch 功率谱；8 个通道（Fp1, Fp2, C3, C4, T7, T8, O1, O2）；显示 0–60 Hz（频率轴至 125 Hz）；单位 µV²/Hz；每通道一条曲线
+                <span class="source">Source: three_modalities_eeg_tf_welch_06, three_modalities_eeg_viz_psd_07</span>
+              </figcaption>
+            </figure>
+            <figure>
+              <img src="assets/eeg/03_wave.jpg" alt="wave">
+              <figcaption>
+                <strong>wave</strong> · eeg01 真实处理中间记录（前 4 秒截取；原始 / 带通 / 陷波 / 重参考 / ICA 后；单位按数据实际单位；40 个事件；图未叠加事件标记；ICA 实际剔除 1 个成分）
+                <span class="source">Source: three_modalities_eeg_qc_signal_quality_01, three_modalities_eeg_filter_bandpass_02, three_modalities_eeg_filter_notch_03, three_modalities_eeg_preprocess_reference_04, three_modalities_eeg_artifact_ica_05</span>
+              </figcaption>
+            </figure></div>
+<p class="note">缩略图由实际默认图件按比例缩小；完整默认图件保留在运行目录的 <code>report.html</code> 中。
+图源步骤见每图下方；完整机读索引见 <a href="sources.json">sources.json</a>。</p></div>
+</main></body></html>

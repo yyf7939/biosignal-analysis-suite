@@ -28,15 +28,34 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     demo = sub.add_parser("demo", help="generate synthetic data and run the end-to-end demo")
-    demo.add_argument("--out", default="runs/demo", help="output run directory")
+    demo.add_argument(
+        "--out",
+        default=None,
+        help="explicit new/empty output run directory; default unique runs/<run_id>",
+    )
     demo.add_argument("--data", default="examples/data", help="synthetic data directory")
     demo.add_argument("--request", default="examples/e2e_request.json", help="request JSON output path")
     demo.add_argument("--regenerate", action="store_true", help="regenerate synthetic data")
     demo.add_argument("--fail-fast", action="store_true")
 
     run = sub.add_parser("run", help="run an analysis request")
-    run.add_argument("--request", required=True, help="request JSON")
-    run.add_argument("--out", default=None, help="run directory")
+    run.add_argument("--request", default=None, help="request JSON (required for a new run)")
+    run.add_argument(
+        "--out",
+        default=None,
+        help="explicit new/empty run directory; existing non-empty directories are refused",
+    )
+    run.add_argument(
+        "--runs-dir",
+        default=None,
+        help="parent directory for an automatically named unique run (default: runs)",
+    )
+    run.add_argument(
+        "--resume",
+        default=None,
+        metavar="RUN_DIR",
+        help="resume a P2 checkpointed run directory; no --out or new --request is required",
+    )
     run.add_argument("--fail-fast", action="store_true")
     run.add_argument("--json", action="store_true", help="print machine-readable summary")
     run.add_argument(
@@ -54,7 +73,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PATH",
         help=(
             "explicitly trust one model file for this run (repeatable). Trust is a "
-            "dedicated run parameter; request JSON metadata is never consulted"
+            "dedicated run parameter; request JSON metadata is never consulted. "
+            "On --resume, repeat every originally trusted path; its saved SHA-256 "
+            "is verified and no trust is inherited from run_state.json"
         ),
     )
 
@@ -88,6 +109,32 @@ def main(argv: list[str] | None = None) -> int:
     render.add_argument("--run", required=True, help="completed run directory (read-only)")
     render.add_argument("--out", required=True, help="new output directory (must not exist)")
     render.add_argument("--json", action="store_true", help="print machine-readable summary")
+
+    qcfig = sub.add_parser(
+        "qc-figures",
+        help="export per-record PSD/topomap QC figures from a completed P2 run",
+    )
+    qcfig.add_argument("--from-run", required=True, help="completed run directory (read-only)")
+    qcfig.add_argument("--out", required=True, help="new output directory (must not exist)")
+    qcfig.add_argument(
+        "--mode",
+        choices=["abnormal", "all"],
+        default="abnormal",
+        help="abnormal: flagged records only (default); all: complete QC catalog",
+    )
+    qcfig.add_argument(
+        "--signal-id",
+        action="append",
+        default=None,
+        help="export only this signal/record (repeatable; explicit selector bypasses review filter)",
+    )
+    qcfig.add_argument(
+        "--subject",
+        action="append",
+        default=None,
+        help="export only this subject's records (repeatable; useful for a pair)",
+    )
+    qcfig.add_argument("--json", action="store_true", help="print machine-readable summary")
 
     sub.add_parser("catalog", help="print the capability catalogue")
 
@@ -145,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_migrate_npz(args)
         if args.command == "render":
             return _cmd_render(args)
+        if args.command == "qc-figures":
+            return _cmd_qc_figures(args)
         if args.command == "catalog":
             return _cmd_catalog()
         if args.command == "rules":
@@ -179,21 +228,35 @@ def _cmd_demo(args) -> int:
 
 
 def _cmd_run(args) -> int:
-    request_path = Path(args.request)
-    request = _load_request(request_path)
-    result = Orchestrator().run(
-        request,
-        workdir=args.out,
-        fail_fast=args.fail_fast,
-        trusted_model_paths=list(args.trust_model or []),
-    )
+    if args.resume and args.out:
+        print("error: --resume cannot be combined with --out", file=sys.stderr)
+        return 2
+    request = _load_request(Path(args.request)) if args.request else None
+    if args.resume:
+        result = Orchestrator().resume(
+            args.resume,
+            request=request,
+            fail_fast=args.fail_fast,
+            trusted_model_paths=list(args.trust_model or []),
+        )
+    else:
+        if request is None:
+            print("error: --request is required for a new run", file=sys.stderr)
+            return 2
+        result = Orchestrator().run(
+            request,
+            workdir=args.out,
+            runs_dir=args.runs_dir,
+            fail_fast=args.fail_fast,
+            trusted_model_paths=list(args.trust_model or []),
+        )
     problems: list[str] = []
     if args.require_complete:
         code, problems = _strict_delivery(result)
     else:
         code = 0 if result.manifest.status == "success" else 1
     if args.json:
-        print(json.dumps(jsonable({
+        payload = jsonable({
             "run_id": result.manifest.run_id,
             "status": result.manifest.status,
             "delivery_status": result.manifest.delivery_status,
@@ -202,10 +265,15 @@ def _cmd_run(args) -> int:
             "report": result.manifest.outputs.get("report"),
             "steps": [r.to_dict() for r in result.manifest.steps],
             "notes": result.manifest.notes,
+            "resumed": bool(getattr(result, "resumed", False)),
             "require_complete": bool(args.require_complete),
             "exit_code": code,
             "strict_problems": problems,
-        }), ensure_ascii=False, indent=2))
+        })
+        store = getattr(result, "store", None)
+        if store is not None:
+            payload = store.compact(payload)
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         _print_run_summary(result)
     if args.require_complete:
@@ -250,6 +318,31 @@ def _cmd_render(args) -> int:
         print(f"figures: {result.figures}")
         print(f"flow: {result.flow_header}")
         print(f"flow_sha256: {result.flow_sha256}")
+    return 0
+
+
+def _cmd_qc_figures(args) -> int:
+    from .qc_figures import QcFiguresError, generate_qc_figures
+
+    try:
+        result = generate_qc_figures(
+            args.from_run,
+            args.out,
+            mode=args.mode,
+            signal_ids=list(args.signal_id or []),
+            subjects=list(args.subject or []),
+        )
+    except QcFiguresError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"qc-figures: {args.from_run} -> {args.out}")
+        print(f"mode: {result['mode']}")
+        print(f"records: {result['selected_records']}")
+        print(f"figures: {result['figure_count']} {result['counts_by_kind']}")
+        print(f"index: {Path(args.out) / 'qc_figure_index.json'}")
     return 0
 
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "0.2.0"
 description = "Modality-aware EEG/EMG/ECG analysis suite with a versioned rule store and auditable orchestration"
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "BioSignal Analysis Suite" }]
 dependencies = [
   "numpy>=1.26",

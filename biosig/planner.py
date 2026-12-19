@@ -30,11 +30,50 @@ from .contracts import (
     jsonable,
 )
 from .intents import INTENT_MAP, Intent
+from .paired import is_paired_request
 from .registry import CapabilityRegistry
 from .rules.engine import RuleEffectSet
 from .rules.store import RulesetSnapshot
 
 PROTECTED = {"qc.signal_quality"}
+_DEFAULT_RECORD_FIGURE_CAPABILITIES = ("viz.timeseries", "viz.psd", "viz.topomap")
+
+
+def _drop_default_record_figures(plan: AnalysisPlan) -> list[str]:
+    """Remove per-record figure-only steps from paired/multi-record defaults.
+
+    Numeric/Welch/QC/pairing steps are untouched.  A step is removed only when
+    no remaining step consumes its output, so this cannot orphan a DAG input.
+    """
+    # A bundle sink is allowed to collect all terminal products; removing its
+    # optional per-record figure keys is part of suppressing the default images.
+    referenced = {
+        ref.split(".", 1)[0]
+        for step in plan.steps
+        if step.capability != "bundle.collect"
+        for ref in step.inputs.values()
+        if isinstance(ref, str) and not ref.startswith("source:")
+    }
+    removable = {
+        step.step_id
+        for step in plan.steps
+        if step.capability in _DEFAULT_RECORD_FIGURE_CAPABILITIES
+        and step.step_id not in referenced
+    }
+    if not removable:
+        return []
+    plan.steps = [step for step in plan.steps if step.step_id not in removable]
+    for step in plan.steps:
+        step.inputs = {
+            key: ref
+            for key, ref in step.inputs.items()
+            if not (
+                isinstance(ref, str)
+                and not ref.startswith("source:")
+                and ref.split(".", 1)[0] in removable
+            )
+        }
+    return sorted(removable)
 
 
 class PlanError(RuntimeError):
@@ -68,6 +107,7 @@ class PlanBuilder:
         self._by_id: dict[str, StepSpec] = {}
         self.outputs: dict[str, str] = {}
         self.warnings: list[str] = []
+        self.optional_issues: list[str] = []
         self.rationale: list[str] = []
         self.slots: dict[str, list[str]] = {}
         self.current_effects: RuleEffectSet = effects
@@ -425,12 +465,200 @@ def _preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str, str]:
     raise PlanError(f"no preprocessing template for modality {signal.modality}")
 
 
-def _epoch_events(b: PlanBuilder, signal: Any, last: str, intent: Intent) -> str | None:
+_OPTIONAL_EEG_KEYS = ("itpc", "dfa", "multitaper", "max_t")
+_OPTIONAL_EEG_ALIASES = {"dpss": "multitaper"}
+
+
+def _optional_eeg_configs(request: AnalysisRequest) -> dict[str, dict[str, Any]]:
+    """Read the four explicit, opt-in EEG add-ons.
+
+    Structure errors are planning/usage errors.  Valid structures whose data
+    are insufficient are left to the capability's ``SkipStep`` so the report
+    can record an explicit under-delivery instead of inventing a result.
+    """
+    raw = (request.metadata or {}).get("eeg_optional")
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        raise PlanError("metadata.eeg_optional must be an object with explicit keys")
+    allowed_raw = set(_OPTIONAL_EEG_KEYS) | set(_OPTIONAL_EEG_ALIASES)
+    unknown = sorted(set(raw) - allowed_raw)
+    if unknown:
+        raise PlanError(
+            "unknown metadata.eeg_optional key(s): "
+            + ", ".join(unknown)
+            + "; allowed: "
+            + ", ".join(_OPTIONAL_EEG_KEYS)
+        )
+    normalized: dict[str, Any] = {}
+    for key, value in raw.items():
+        canonical = _OPTIONAL_EEG_ALIASES.get(str(key), str(key))
+        if canonical in normalized:
+            raise PlanError(
+                f"metadata.eeg_optional configures {canonical} more than once"
+            )
+        normalized[canonical] = value
+    configs: dict[str, dict[str, Any]] = {}
+    for name in _OPTIONAL_EEG_KEYS:
+        if name not in normalized:
+            continue
+        value = normalized[name]
+        if value is None or value is False:
+            continue
+        if value is True:
+            raise PlanError(
+                f"metadata.eeg_optional.{name} must be an explicit object, not true"
+            )
+        if not isinstance(value, Mapping):
+            raise PlanError(f"metadata.eeg_optional.{name} must be an object")
+        cfg = dict(value)
+        _validate_optional_eeg_config(name, cfg)
+        configs[name] = cfg
+    return configs
+
+
+def _optional_finite(value: Any, label: str) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise PlanError(f"{label} must be numeric") from exc
+    if not np.isfinite(number):
+        raise PlanError(f"{label} must be finite")
+    return number
+
+
+def _optional_list(value: Any, label: str, minimum: int = 1) -> list[Any]:
+    if not isinstance(value, (list, tuple)) or len(value) < minimum:
+        raise PlanError(f"{label} must be a list with at least {minimum} item(s)")
+    return list(value)
+
+
+def _validate_optional_eeg_config(name: str, cfg: dict[str, Any]) -> None:
+    allowed = {
+        "itpc": {"freqs_hz", "n_cycles", "n_resamples", "epoch_tmin_s", "epoch_tmax_s"},
+        "dfa": {"band_hz", "scales_s"},
+        "multitaper": {"nw", "k", "nperseg"},
+        "max_t": {"contrast", "bands", "n_permutations"},
+    }[name]
+    unknown = sorted(set(cfg) - allowed)
+    if unknown:
+        raise PlanError(
+            f"metadata.eeg_optional.{name} has unknown field(s): " + ", ".join(unknown)
+        )
+    if name == "itpc":
+        if "freqs_hz" not in cfg:
+            raise PlanError("metadata.eeg_optional.itpc.freqs_hz is required")
+        freqs = _optional_list(cfg["freqs_hz"], "itpc.freqs_hz")
+        values = [_optional_finite(item, "itpc.freqs_hz") for item in freqs]
+        if any(item <= 0 for item in values):
+            raise PlanError("itpc.freqs_hz must contain positive frequencies")
+        if any(right <= left for left, right in zip(values, values[1:])):
+            raise PlanError("itpc.freqs_hz must be strictly increasing")
+        cfg["freqs_hz"] = values
+        cfg["n_cycles"] = _optional_finite(cfg.get("n_cycles", 5), "itpc.n_cycles")
+        if cfg["n_cycles"] <= 0:
+            raise PlanError("itpc.n_cycles must be positive")
+        raw_resamples = cfg.get("n_resamples", 100)
+        if isinstance(raw_resamples, bool) or not isinstance(raw_resamples, int):
+            raise PlanError("itpc.n_resamples must be a positive integer")
+        if raw_resamples < 1:
+            raise PlanError("itpc.n_resamples must be at least 1")
+        cfg["n_resamples"] = int(raw_resamples)
+        has_tmin = "epoch_tmin_s" in cfg
+        has_tmax = "epoch_tmax_s" in cfg
+        if has_tmin != has_tmax:
+            raise PlanError("itpc.epoch_tmin_s and epoch_tmax_s must be supplied together")
+        if has_tmin:
+            tmin = _optional_finite(cfg["epoch_tmin_s"], "itpc.epoch_tmin_s")
+            tmax = _optional_finite(cfg["epoch_tmax_s"], "itpc.epoch_tmax_s")
+            if tmax <= tmin:
+                raise PlanError("itpc.epoch_tmax_s must be greater than epoch_tmin_s")
+            cfg["epoch_tmin_s"] = tmin
+            cfg["epoch_tmax_s"] = tmax
+    elif name == "dfa":
+        if "band_hz" not in cfg or "scales_s" not in cfg:
+            raise PlanError("metadata.eeg_optional.dfa requires band_hz and scales_s")
+        band = _optional_list(cfg["band_hz"], "dfa.band_hz", minimum=2)
+        if len(band) != 2:
+            raise PlanError("dfa.band_hz must be exactly [low, high]")
+        low, high = (
+            _optional_finite(band[0], "dfa.band_hz"),
+            _optional_finite(band[1], "dfa.band_hz"),
+        )
+        if low <= 0 or high <= low:
+            raise PlanError("dfa.band_hz must satisfy 0 < low < high")
+        cfg["band_hz"] = [low, high]
+        scales = _optional_list(cfg["scales_s"], "dfa.scales_s", minimum=2)
+        cfg["scales_s"] = [
+            _optional_finite(item, "dfa.scales_s") for item in scales
+        ]
+        if any(item <= 0 for item in cfg["scales_s"]):
+            raise PlanError("dfa.scales_s entries must be positive")
+        if any(
+            right <= left
+            for left, right in zip(cfg["scales_s"], cfg["scales_s"][1:])
+        ):
+            raise PlanError("dfa.scales_s must be strictly increasing")
+    elif name == "multitaper":
+        cfg["nw"] = _optional_finite(cfg.get("nw", 3.0), "multitaper.nw")
+        if cfg["nw"] <= 0.5:
+            raise PlanError("multitaper.nw must be greater than 0.5")
+        raw_k = cfg.get("k", 5)
+        if isinstance(raw_k, bool) or not isinstance(raw_k, int):
+            raise PlanError("multitaper.k must be a positive integer")
+        max_k = int(np.floor(2.0 * cfg["nw"] - 1.0 + 1e-12))
+        if raw_k < 1 or raw_k > max_k:
+            raise PlanError(f"multitaper.k must satisfy 1 <= k <= {max_k}")
+        cfg["k"] = int(raw_k)
+        if "nperseg" in cfg:
+            raw_nperseg = cfg["nperseg"]
+            if isinstance(raw_nperseg, bool) or not isinstance(raw_nperseg, int):
+                raise PlanError("multitaper.nperseg must be a positive integer")
+            if raw_nperseg <= 2.0 * cfg["nw"] or raw_nperseg <= cfg["k"]:
+                raise PlanError("multitaper.nperseg is too short for nw/k")
+            cfg["nperseg"] = int(raw_nperseg)
+    elif name == "max_t":
+        if "contrast" not in cfg or "bands" not in cfg or "n_permutations" not in cfg:
+            raise PlanError(
+                "metadata.eeg_optional.max_t requires contrast, bands and n_permutations"
+            )
+        contrast = _optional_list(cfg["contrast"], "max_t.contrast", minimum=2)
+        if len(contrast) != 2:
+            raise PlanError("max_t.contrast must be exactly [baseline, target]")
+        labels = [str(item).strip() for item in contrast]
+        if any(not item for item in labels) or labels[0].lower() == labels[1].lower():
+            raise PlanError("max_t.contrast labels must be distinct and non-empty")
+        cfg["contrast"] = labels
+        bands = _optional_list(cfg["bands"], "max_t.bands")
+        names = [str(item).strip() for item in bands]
+        if any(not item for item in names) or len(set(names)) != len(names):
+            raise PlanError("max_t.bands must contain unique non-empty names")
+        cfg["bands"] = names
+        raw_perms = cfg["n_permutations"]
+        if isinstance(raw_perms, bool) or not isinstance(raw_perms, int) or raw_perms < 1:
+            raise PlanError("max_t.n_permutations must be a positive integer")
+        cfg["n_permutations"] = int(raw_perms)
+
+
+def _epoch_events(
+    b: PlanBuilder,
+    signal: Any,
+    last: str,
+    intent: Intent | None = None,
+    *,
+    optional: bool = False,
+    tmin_s: float | None = None,
+    tmax_s: float | None = None,
+) -> str | None:
     cfg = dict((b.request.metadata or {}).get("epoch", {}) or {})
     durations = [float(e.duration) for e in getattr(signal, "events", []) if float(e.duration or 0) > 0]
     event_duration = max(durations) if durations else 2.0
-    tmin = float(cfg.get("tmin", -0.2))
-    tmax = float(cfg.get("tmax", min(4.0, max(0.5, event_duration))))
+    tmin = float(cfg.get("tmin", -0.2)) if tmin_s is None else float(tmin_s)
+    tmax = (
+        float(cfg.get("tmax", min(4.0, max(0.5, event_duration))))
+        if tmax_s is None
+        else float(tmax_s)
+    )
     baseline = list(cfg.get("baseline", [-0.2, 0.0]))
     if "reject_uv" in cfg:
         reject_uv = float(cfg["reject_uv"])
@@ -456,6 +684,7 @@ def _epoch_events(b: PlanBuilder, signal: Any, last: str, intent: Intent) -> str
             "按事件锁时分段；窗口和拒绝阈值来自请求/事件时长/通道幅值，"
             "基线校正与幅值拒绝在同一步完成，避免后续统计受伪迹主导"
         ),
+        optional=optional,
         rule_ids=_effect_rule_ids(b.effects, "epoch.events"),
     )
     return epochs
@@ -469,6 +698,341 @@ def _epoch_fixed(b: PlanBuilder, signal: Any, last: str, window_s: float = 2.0) 
         reason="连续信号按固定窗分段，供连接/时频/统计使用",
         rule_ids=_effect_rule_ids(b.effects, "epoch.fixed"),
     )
+
+
+def _source_signal_map(builder: PlanBuilder) -> dict[str, set[str]]:
+    mapping: dict[str, set[str]] = {}
+    for step in builder.steps:
+        found: set[str] = set()
+        for ref in step.inputs.values():
+            if not isinstance(ref, str):
+                continue
+            if ref.startswith("source:"):
+                found.add(ref.split(":", 1)[1])
+            else:
+                producer = ref.split(".", 1)[0]
+                found.update(mapping.get(producer, set()))
+        mapping[step.step_id] = found
+    return mapping
+
+
+def _find_epoch_for_signal(
+    builder: PlanBuilder, signal_id: str, last: str | None
+) -> str | None:
+    if last:
+        wanted = f"{last}.signal"
+        for step in reversed(builder.steps):
+            if step.capability == "epoch.events" and step.inputs.get("signal") == wanted:
+                return step.step_id
+    source_map = _source_signal_map(builder)
+    for step in reversed(builder.steps):
+        if step.capability == "epoch.events" and signal_id in source_map.get(step.step_id, set()):
+            return step.step_id
+    return None
+
+
+def _add_optional_eeg_signal_steps(
+    builder: PlanBuilder,
+    signal: Any,
+    last: str | None,
+    configs: dict[str, dict[str, Any]],
+) -> None:
+    if signal.modality != "EEG":
+        return
+    nyquist = float(signal.sfreq) / 2.0
+
+    if "itpc" in configs:
+        cfg = configs["itpc"]
+        if any(float(freq) >= nyquist for freq in cfg["freqs_hz"]):
+            builder.optional_issues.append(
+                f"eeg_optional.itpc: requested frequencies exceed Nyquist "
+                f"({nyquist:g} Hz) for {signal.signal_id}"
+            )
+        elif last is None:
+            builder.optional_issues.append(
+                f"eeg_optional.itpc: no preprocessed EEG signal for {signal.signal_id}"
+            )
+        else:
+            epoch = None
+            if "epoch_tmin_s" in cfg:
+                epoch = _epoch_events(
+                    builder,
+                    signal,
+                    last,
+                    optional=True,
+                    tmin_s=float(cfg["epoch_tmin_s"]),
+                    tmax_s=float(cfg["epoch_tmax_s"]),
+                )
+            else:
+                epoch = _find_epoch_for_signal(builder, signal.signal_id, last)
+                if epoch is None:
+                    epoch = _epoch_events(
+                        builder,
+                        signal,
+                        last,
+                        optional=True,
+                    )
+            if epoch is None:
+                builder.optional_issues.append(
+                    f"eeg_optional.itpc: event epoching was not added for {signal.signal_id}"
+                )
+            else:
+                params = {
+                    "freqs_hz": list(cfg["freqs_hz"]),
+                    "n_cycles": float(cfg["n_cycles"]),
+                    "n_resamples": int(cfg["n_resamples"]),
+                }
+                step = builder.add(
+                    "tf.itpc",
+                    {"epochs": builder.ref(epoch, "epochs")},
+                    params,
+                    reason="显式请求的事件锁时 ITPC/ERP/未基线化功率描述",
+                    optional=True,
+                )
+                if step:
+                    builder.output(f"{signal.signal_id}.itpc", step, "report")
+                else:
+                    builder.optional_issues.append(
+                        f"eeg_optional.itpc: tf.itpc was not added for {signal.signal_id}"
+                    )
+
+    if "dfa" in configs:
+        cfg = configs["dfa"]
+        low, high = (float(cfg["band_hz"][0]), float(cfg["band_hz"][1]))
+        if low >= 0.98 * nyquist:
+            builder.optional_issues.append(
+                f"eeg_optional.dfa: band_hz low edge is above Nyquist for "
+                f"{signal.signal_id}"
+            )
+        elif last is None:
+            builder.optional_issues.append(
+                f"eeg_optional.dfa: no preprocessed EEG signal for {signal.signal_id}"
+            )
+        else:
+            effective_high = min(high, 0.98 * nyquist)
+            if effective_high <= low:
+                builder.optional_issues.append(
+                    f"eeg_optional.dfa: band_hz has no usable width for "
+                    f"{signal.signal_id}"
+                )
+            else:
+                if effective_high < high:
+                    builder.warnings.append(
+                        f"{signal.signal_id}: dfa band_hz high edge clamped from "
+                        f"{high:g} to {effective_high:g} Hz at Nyquist"
+                    )
+                band = builder.add(
+                    "filter.bandpass",
+                    {"signal": builder.ref(last, "signal")},
+                    {"l_freq": low, "h_freq": effective_high, "order": 4},
+                    reason="DFA 的显式带通输入；实际频带写入报告与结果元数据",
+                    optional=True,
+                )
+                envelope = None
+                if band:
+                    envelope = builder.add(
+                        "tf.hilbert",
+                        {"signal": builder.ref(band, "signal")},
+                        {},
+                        reason="由真实带通信号计算 Hilbert 幅度包络",
+                        optional=True,
+                    )
+                if envelope:
+                    step = builder.add(
+                        "feature.dfa",
+                        {"signal": builder.ref(envelope, "signal")},
+                        {
+                            "band_hz": [low, effective_high],
+                            "scales_s": list(cfg["scales_s"]),
+                        },
+                        reason="显式请求的 DFA1；输入为上述带通信号的 Hilbert 包络",
+                        optional=True,
+                    )
+                    if step:
+                        builder.output(f"{signal.signal_id}.dfa", step, "report")
+                    else:
+                        builder.optional_issues.append(
+                            f"eeg_optional.dfa: feature.dfa was not added for "
+                            f"{signal.signal_id}"
+                        )
+                else:
+                    builder.optional_issues.append(
+                        f"eeg_optional.dfa: bandpass/Hilbert chain unavailable for "
+                        f"{signal.signal_id}"
+                    )
+
+
+def _add_multitaper_steps(
+    builder: PlanBuilder,
+    request: AnalysisRequest,
+    signals_by_id: dict[str, Any],
+    last_by_signal: dict[str, str],
+    cfg: dict[str, Any] | None,
+) -> None:
+    if not cfg:
+        return
+    eeg_ids = {
+        signal_id
+        for signal_id, signal in signals_by_id.items()
+        if signal.modality == "EEG"
+    }
+    if not eeg_ids:
+        builder.optional_issues.append(
+            "eeg_optional.multitaper: no EEG signal is available"
+        )
+        return
+    paired = is_paired_request(request)
+    params = dict(cfg)
+    if paired:
+        sfreqs = {
+            round(float(signals_by_id[signal_id].sfreq), 9)
+            for signal_id in eeg_ids
+        }
+        if len(sfreqs) != 1:
+            builder.optional_issues.append(
+                "eeg_optional.multitaper: paired EEG records have different "
+                f"sampling rates {sorted(sfreqs)}; refusing inconsistent spectra"
+            )
+            return
+        if "nperseg" not in params:
+            defaults = [
+                min(1024, max(128, signals_by_id[signal_id].n_samples // 8))
+                for signal_id in eeg_ids
+            ]
+            params["nperseg"] = int(min(defaults))
+        params = {**params, "nperseg": int(params["nperseg"])}
+    builder.warnings.append(
+        "eeg_optional.multitaper: replacing requested static tf.welch steps with "
+        "tf.multitaper; downstream PSD/QC/report consumers reuse the same spectral port"
+    )
+    source_map = _source_signal_map(builder)
+    covered: set[str] = set()
+    for step in builder.steps:
+        if step.capability != "tf.welch":
+            continue
+        related = source_map.get(step.step_id, set()) & eeg_ids
+        if not related:
+            continue
+        step.capability = "tf.multitaper"
+        step.params = dict(params)
+        step.optional = True
+        step.reason = (
+            "显式 eeg_optional.multitaper：替换静态 Welch 谱；"
+            "输出仍走 spectral 端口，QC/正文复用"
+        )
+        covered.update(related)
+    for signal_id in sorted(eeg_ids - covered):
+        last = last_by_signal.get(signal_id)
+        if not last:
+            builder.optional_issues.append(
+                f"eeg_optional.multitaper: no preprocessed signal for {signal_id}"
+            )
+            continue
+        step = builder.add(
+            "tf.multitaper",
+            {"signal": builder.ref(last, "signal")},
+            params,
+            reason="显式请求的 DPSS 静态谱；输出 spectral 端口供 QC/正文复用",
+            optional=True,
+        )
+        if step:
+            builder.output(f"{signal_id}.spectral", step, "spectral")
+        else:
+            builder.optional_issues.append(
+                f"eeg_optional.multitaper: tf.multitaper was not added for {signal_id}"
+            )
+    if paired:
+        builder.warnings.append(
+            "eeg_optional.multitaper: paired records use one effective nperseg and "
+            "one sampling rate so the frequency axis is comparable"
+        )
+
+
+def _add_max_t_steps(
+    builder: PlanBuilder,
+    cfg: dict[str, Any] | None,
+    multitaper_requested: bool,
+    signals_by_id: dict[str, Any],
+) -> None:
+    if not cfg:
+        return
+    source_map = _source_signal_map(builder)
+    eeg_ids = {
+        signal_id
+        for signal_id, signal in signals_by_id.items()
+        if signal.modality == "EEG"
+    }
+    spectral_steps = []
+    for step in builder.steps:
+        if step.capability not in {"tf.welch", "tf.multitaper"}:
+            continue
+        related = source_map.get(step.step_id, set())
+        if related and not (related & eeg_ids):
+            continue
+        spectral_steps.append(step)
+    if multitaper_requested and not any(
+        step.capability == "tf.multitaper" for step in spectral_steps
+    ):
+        builder.optional_issues.append(
+            "eeg_optional.max_t: DPSS was requested but no tf.multitaper spectrum "
+            "was delivered; refusing to substitute Welch spectra"
+        )
+        return
+    if multitaper_requested and any(
+        step.capability == "tf.welch" for step in spectral_steps
+    ):
+        builder.optional_issues.append(
+            "eeg_optional.max_t: DPSS was requested but at least one static "
+            "spectrum is still Welch; refusing a mixed-method comparison"
+        )
+        return
+    selected: dict[str, Any] = {}
+    for step in spectral_steps:
+        related = sorted(source_map.get(step.step_id, set()))
+        key = related[0] if related else step.step_id
+        # Prefer the explicit DPSS result when a signal has more than one
+        # static-spectrum step from multiple intents.
+        if key in selected and step.capability != "tf.multitaper":
+            continue
+        selected[key] = step
+    refs = {
+        f"{step.step_id}_spectral": f"{step.step_id}.spectral"
+        for step in selected.values()
+    }
+    if not refs:
+        builder.optional_issues.append(
+            "eeg_optional.max_t: no static SpectralResult steps are available"
+        )
+        return
+    bundle = builder.add(
+        "bundle.collect",
+        refs,
+        {"label": "max_t_spectra"},
+        reason="收集实际成功的静态谱，供配对 max-T 使用",
+        optional=True,
+    )
+    if not bundle:
+        builder.optional_issues.append(
+            "eeg_optional.max_t: spectral bundle could not be added"
+        )
+        return
+    step = builder.add(
+        "stats.max_t",
+        {"bundle": builder.ref(bundle, "bundle")},
+        {
+            "contrast": list(cfg["contrast"]),
+            "bands": list(cfg["bands"]),
+            "n_permutations": int(cfg["n_permutations"]),
+        },
+        reason="显式请求的配对 max-T 置换检验；使用实际 SpectralResult 的频带功率",
+        optional=True,
+    )
+    if step:
+        builder.output("max_t", step, "stats")
+    else:
+        builder.optional_issues.append(
+            "eeg_optional.max_t: stats.max_t was not added"
+        )
 
 
 def _add_eeg_features(b: PlanBuilder, epochs: str | None, signal: Any) -> tuple[str | None, str | None]:
@@ -575,11 +1139,17 @@ def _add_report_sink(b: PlanBuilder, signal_ids: list[str]) -> str | None:
         "compliance",
     }
     refs: dict[str, str] = {}
+    optional_mode = bool((b.request.metadata or {}).get("eeg_optional"))
     for step in b.steps:
         spec = b.registry.spec(step.capability)
         if spec.stage in {"qc", "viz", "stats", "ml", "dl", "timefreq", "causal", "feature", "source", "explain"}:
             for port, port_spec in spec.output_ports.items():
-                if port_spec.kind in terminal_kinds:
+                if optional_mode and not port_spec.required:
+                    continue
+                if port_spec.kind in terminal_kinds or (
+                    step.capability in {"tf.itpc", "feature.dfa"}
+                    and port_spec.kind == "bundle"
+                ):
                     refs[f"{step.step_id}_{port}"] = f"{step.step_id}.{port}"
     if not refs:
         return None
@@ -1335,6 +1905,8 @@ class MethodSelector:
         expanded = self._apply_route_hints(intents)
         effects = self._combined_effects()
         builder = PlanBuilder(request, self.registry, effects, self.ruleset)
+        optional_configs = _optional_eeg_configs(request)
+        last_by_signal: dict[str, str] = {}
 
         decisions = {d.signal_id: d for d in identification.streams}
         by_modality = expanded.by_modality()
@@ -1377,10 +1949,31 @@ class MethodSelector:
                     builder=builder,
                 )
                 last, _qc = _preprocess(builder, signal, decision)
+                last_by_signal[signal_id] = last
                 template(ctx, last)
                 builder.rationale.append(
                     f"{signal_id}/{intent.intent_id}: {intent.title} -> {intent.template}"
                 )
+            _add_optional_eeg_signal_steps(
+                builder,
+                signal,
+                last_by_signal.get(signal_id),
+                optional_configs,
+            )
+
+        _add_multitaper_steps(
+            builder,
+            request,
+            signals_by_id,
+            last_by_signal,
+            optional_configs.get("multitaper"),
+        )
+        _add_max_t_steps(
+            builder,
+            optional_configs.get("max_t"),
+            "multitaper" in optional_configs,
+            signals_by_id,
+        )
 
         if any(m.intent_id == "emg.cohort_risk" for m in expanded.matches):
             if request.metadata.get("cohort_labels_path"):
@@ -1394,7 +1987,7 @@ class MethodSelector:
         if report is None:
             builder.warnings.append("no terminal result produced; report sink not added")
         builder.finalize()
-        return AnalysisPlan(
+        plan = AnalysisPlan(
             plan_id=f"plan_{request.request_id}",
             request_id=request.request_id,
             identification=identification,
@@ -1408,6 +2001,21 @@ class MethodSelector:
             warnings=builder.warnings,
             metadata={"effects": effects.to_dict()},
         )
+        if optional_configs:
+            plan.metadata["eeg_optional"] = {
+                "requested": sorted(optional_configs),
+                "config": jsonable(optional_configs),
+                "issues": list(builder.optional_issues),
+            }
+        if is_paired_request(request):
+            removed = _drop_default_record_figures(plan)
+            plan.metadata["figure_policy"] = {
+                "default": "body_and_qc_review_only",
+                "suppressed_capabilities": sorted(_DEFAULT_RECORD_FIGURE_CAPABILITIES),
+                "removed_step_ids": removed,
+                "full_export": "biosig qc-figures --mode all --from-run <run> --out <new-dir>",
+            }
+        return plan
 
     def _combined_effects(self) -> RuleEffectSet:
         combined = RuleEffectSet(

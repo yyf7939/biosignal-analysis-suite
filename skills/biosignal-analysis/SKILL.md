@@ -98,6 +98,11 @@ and state what was not attempted.
 python -m biosig plan --request <request.json> --json
 ```
 
+For EEG plans, also apply the five core review gates below. These are checks
+for default EEG analyses and apply even when `metadata.eeg_optional` is absent;
+Step 6b does not replace them. Method rationale, formulas and implementation
+limits: [EEG method review](references/eeg-method-review.md).
+
 Check:
 
 - modality decisions and confidence;
@@ -107,14 +112,97 @@ Check:
 - rule `require/forbid/prefer` effects and `rule_trace`;
 - `warnings` and `needs_review`.
 
+**EEG core review gates:**
+
+1. **Preprocessing/ERP reference, filter edges, baseline**: confirm the planned
+   reference and the filter → reference → ICA → epoch order; check
+   `l_freq`/`h_freq`/`order`/`padlen`, short-record causal fallback and boundary
+   handling. Verify that the ERP/baseline window does not sit on a filter
+   transient or unmarked epoch edge; record it as a plan risk instead of
+   silently accepting the default.
+2. **Frequency spacing vs actual resolution / zero padding**: distinguish the
+   `fs/nfft` grid from resolution set by segment length and window. Confirm
+   `nperseg`, overlap, window and band-integration units; zero padding may
+   refine the grid but does not add resolving power. Flag a plan that reports
+   padded `Δf` as resolution.
+3. **Time-frequency baseline, event tail and edges**: require an explicit
+   baseline window and check it against the 0-point event, wavelet/filter
+   support and epoch edges. Confirm `freqs`, `n_cycles`, ERSP baseline
+   inclusion and whether edge/COI handling is reported. The default
+   `[-0.2, 0]` includes 0, so treat that as a review risk when the event is at
+   0; do not assume the default is automatically unsafe either.
+4. **Connectivity reference, volume conduction and common artifact**: confirm
+   the reference, cleaning order and epoch/window before interpreting phase
+   synchronization. Flag PLV/coherence as zero-lag-sensitive;
+   wPLI/PLI/imaginary coherence reduce but do not remove common-source,
+   reference or artifact effects. Check whether `band` actually band-limited
+   the chosen method, and state the pair/test family.
+5. **Permutation unit and pseudoreplication**: verify the exchange unit matches
+   the design (subject/session for independent groups, within-subject
+   exchange/sign-flip for paired designs), not individual trials. Confirm the
+   chosen permutation test implements that unit; current `paired=True` remains
+   independent-samples only. Record each gate as pass, risk or not-applicable
+   with the reason.
+
 If the plan looks wrong, fix the request (hints/constraints) or the rule (through
 governance), not the generated plan by hand.
 
 ### Step 5 — run
 
 ```powershell
-python -m biosig run --request <request.json> --out runs/<name> --require-complete
+python -m biosig run --request <request.json> --require-complete
 ```
+
+The default output is a uniquely named directory under `runs/`. If naming it
+explicitly, `--out` must be a new or empty directory; an existing non-empty run
+is never overwritten. Use `--runs-dir <parent>` to choose another runs root.
+Large numeric arrays are stored under `<run>/blobs/*.npy`; `manifest.json`,
+`results.json`, artifact summaries and step checkpoints keep typed references
+(relative path, dtype, shape, SHA-256), not inline array payloads. Do not edit or
+reconstruct JSON from a summary; use the saved artifacts and `render`.
+
+For a paired multi-record request, the report body keeps the paired template's
+seven figures only. Complete per-record Welch PSD, band power, electrode
+positions, QC and pairing values are always saved in
+`<run>/qc_record_index.json`. By default, extra PSD/topomap images are generated
+only for records already carrying an existing QC flag/bad-channel or explicit
+pairing problem, and are indexed separately in
+`<run>/qc_figure_index.json`. The report has a separate QC appendix; body and QC
+gallery are never merged. Single-record original report behavior is unchanged.
+
+Export the complete per-record QC gallery explicitly, offline:
+
+```powershell
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-all --mode all
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-one --mode all --signal-id <id>
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-subject --mode all --subject <subject>
+```
+
+The command reads only the saved `qc_record_index.json` and validated `blobs/*.npy`;
+it does not read raw signal files or recompute PSD. `--mode abnormal` is the
+default for a run's automatic appendix; `--mode all` is the explicit complete
+catalogue. Old archives without the QC index are rejected with a concrete
+message.
+
+Multi-record requests that do not use the paired template keep their original
+body-figure selection; this policy does not silently apply a paired layout.
+
+If a process is interrupted, resume only its checkpointed directory:
+
+```powershell
+python -m biosig run --resume runs/<run-id> --require-complete
+```
+
+The resume command verifies the original request identity, plan, ruleset, input
+and annotation hashes, configuration, runtime environment, successful step
+checkpoints and blob hashes. It refuses an active writer, a mismatched request,
+or a missing/corrupt checkpoint with an explicit exit code `1`. A completed run
+returns its saved result without re-running analysis. Logs are appended.
+If the original run used `--trust-model` for an external `.joblib`, repeat the
+same fixed path on resume; the saved SHA-256 is checked and `run_state.json`
+never grants trust by itself. Historical internal model registrations are not
+trusted on resume: the earliest model-training step is replayed and re-registered
+instead. A completed run remains a read-only return and loads no model.
 
 Always use `--require-complete` for user-facing analyses. Its exit code is the
 delivery contract:
@@ -129,12 +217,12 @@ delivery contract:
 Without the flag the legacy exit code is kept (`0` only for `status=success`,
 otherwise `1`), so a degraded or target-incomplete run can look successful.
 `--json` additionally prints `delivery_status`, `delivery_reasons`,
-`require_complete`, `exit_code` and `strict_problems`.
+`require_complete`, `resumed`, `exit_code` and `strict_problems`.
 
 For a first demo:
 
 ```powershell
-python -m biosig demo --out runs/demo --regenerate
+python -m biosig demo --regenerate
 ```
 
 ### Step 6 — read results
@@ -179,6 +267,31 @@ For paired condition designs (e.g. background vs arithmetic):
   say AAMI was not computed; never invent Se/PPV/FPR;
 - method text and framework figures must name only steps that actually
   succeeded. Do not claim epoching/baseline/model/ERP when they were not run.
+
+### Step 6b — explicit optional EEG analyses
+
+Only enable these when the request explicitly contains
+`metadata.eeg_optional`; ordinary wording such as "also look at phase" is not
+enough. Read [the optional EEG contract](references/eeg-optional.md) and use
+the existing CLI; do not invent a parallel entry point.
+
+Five review checks:
+
+1. **Opt-in**: the four keys are `itpc`, `dfa`, `multitaper`, `max_t`; absent
+   keys must leave the default DAG and figures unchanged.
+2. **ITPC events/units**: require real event epochs with labels; fixed-window
+   epochs are rejected.  Physical units come from `Signal` through `Epochs`;
+   one condition is descriptive only, multiple conditions are balanced.
+3. **DFA provenance**: verify the actual bandpass + Hilbert chain and the
+   reported band/scales/window counts; do not claim a DFA on raw EEG.
+4. **DPSS/max-T consistency**: DPSS must replace the static Welch step on the
+   same spectral port.  Paired spectra must share sampling rate, effective
+   `nperseg` and frequency axis; report actual t, raw p, max-T adjusted p,
+   effect, effect size and pairs separately from the descriptive paired
+   section.
+5. **Under-delivery**: if an explicitly requested result is absent, quote the
+   `delivery_reasons`, keep the missing table/figure out, and require
+   `--require-complete` exit 2.  Never fill in fabricated values.
 
 ### Step 7 — rule changes (only if asked)
 
@@ -268,6 +381,7 @@ Read only what the task needs:
 
 - `references/workflow.md` — detailed checklists and request templates;
 - `references/method-matrix.md` — modality/intent/method/defaults;
+- `references/eeg-optional.md` — explicit optional EEG add-ons and under-delivery;
 - `references/contracts.md` — data types, ports, plan/manifest fields;
 - `references/rule-governance.md` — rule schema, lifecycle, conflicts;
 - `references/quality-and-safety.md` — QC thresholds, reporting boundaries;

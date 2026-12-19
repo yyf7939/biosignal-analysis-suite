@@ -2,7 +2,7 @@
 
 状态图例：`pending` = 未开始；`in_progress` = 实施中；`done` = 已实现并通过测试；`deferred` = 无法完成并附原因/替代方案。
 
-## A. 上一轮缺口清单（全部实现）
+## A. 能力条目
 
 | # | 条目 | 能力 ID | 模块 | 插入位置 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
@@ -30,7 +30,7 @@
 | A22 | DL 域适应 | `dl.domain_adapt` | M14 | 训练/外部验证前 | numpy | done |
 | A23 | DL 自监督预训练 | `dl.self_supervised` | M14 | CNN 训练前 | 纯 numpy 自编码器 | done |
 
-## B. 上一轮“部分覆盖/可改进”（升级现有能力）
+## B. 改进
 
 | # | 条目 | 能力 ID/模块 | 模块 | 插入位置 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
@@ -80,9 +80,9 @@ python -m biosig demo --out runs/demo --regenerate
 python -m biosig rules verify-audit
 ```
 
-## F. 实施结果（本轮结束）
+## F. 实施结果
 
-- 新增/升级能力：31 个；`catalog` 81 个；
+- 能力：31 个；`catalog` 81 个；
 - 测试：54/54（原始 12 不回归 + 新增 42）；
 - demo：42/42 success；报告含 COBIDAS/TRIPOD/可解释性/AAMI 章节；
 - 规则库：`2026.12.14.2`；`verify-audit` 通过；

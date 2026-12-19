@@ -73,6 +73,13 @@ def _is_paired_request(request: AnalysisRequest, tasks: set[str]) -> bool:
     return bool(has_explicit_targets or flag or goal_paired or target_tasks == {BACKGROUND, ARITHMETIC})
 
 
+def is_paired_request(request: AnalysisRequest) -> bool:
+    """Public, side-effect-free predicate used by planning and reporting."""
+    meta = _request_meta(request)
+    tasks = {m["task"] for m in meta.values() if m["task"]}
+    return _is_paired_request(request, tasks)
+
+
 def paired_spectral(request: AnalysisRequest, bundle: dict[str, Any]) -> dict[str, Any] | None:
     """Return paired description or ``None`` when the request is not paired."""
     meta = _request_meta(request)

@@ -26,7 +26,6 @@ jobs:
       MPLBACKEND: Agg
       PYTHONUTF8: "1"
       LOKY_MAX_CPU_COUNT: "2"
-      BIOSIG_TEST_TMPDIR: ${{ runner.temp }}/biosig-tests
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -45,14 +44,33 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install ".[dev]" build
 
+      - name: Build wheel
+        run: python -m build --wheel --outdir dist
+
+      - name: Select built wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          wheel="$(python -c 'from pathlib import Path; wheels=sorted(Path("dist").glob("*.whl")); assert wheels, "no wheel"; print(max(wheels, key=lambda p: p.stat().st_mtime).as_posix())')"
+          test -f "$wheel"
+          printf 'BIOSIG_P01_WHEEL=%s\n' "$wheel" >> "$GITHUB_ENV"
+
+      - name: Wheel content tests
+        env:
+          BIOSIG_TEST_TMPDIR: ${{ runner.temp }}/biosig-tests
+        run: |
+          python -c "import os; path=os.environ.get('BIOSIG_P01_WHEEL'); assert path, 'BIOSIG_P01_WHEEL not set'; print(path)"
+          python -m unittest tests.test_p01_packaging.WheelContentTests -v
+
       - name: Unit tests
+        env:
+          BIOSIG_TEST_TMPDIR: ${{ runner.temp }}/biosig-tests
         run: python -m unittest discover -s tests -v
 
       - name: Schema validation
+        env:
+          BIOSIG_TEST_TMPDIR: ${{ runner.temp }}/biosig-tests
         run: python -m unittest tests.test_schema_contracts -v
-
-      - name: Build wheel
-        run: python -m build --wheel --outdir dist
 
       - name: Wheel install smoke (outside source tree)
         run: >-

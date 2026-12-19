@@ -5,7 +5,8 @@ The smoke test intentionally does not import the source checkout:
 * it creates a fresh venv under ``--workdir``;
 * installs the wheel plus ``jsonschema`` there;
 * runs ``python -m biosig`` from that venv with ``PYTHONPATH`` removed;
-* checks packaged resources, rule-store idempotence, schemas, and a small report.
+* checks packaged resources, rule-store idempotence, schemas, license metadata
+  inclusion, and a small report.
 
 The working directory must be outside the source tree.  This script never
 commits or pushes anything.
@@ -145,6 +146,7 @@ resources = files("biosig.resources")
 schema_dir = Path(str(resources.joinpath("schemas")))
 rule_dir = Path(str(resources.joinpath("rules")))
 assets = files("biosig").joinpath("report_assets")
+assert files("biosig").joinpath("py.typed").is_file(), "py.typed missing"
 
 active = load(rule_dir / "active.json")
 rules_payload = yaml.safe_load(
@@ -190,6 +192,28 @@ assert "table-wrap" in report, "report CSS was not inlined"
 metadata = importlib.metadata.metadata("biosignal-analysis-suite")
 assert "excel" in (metadata.get_all("Provides-Extra") or []), "excel extra missing"
 assert importlib.util.find_spec("openpyxl") is None, "openpyxl must remain optional"
+license_expression = (
+    metadata.get("License-Expression") or metadata.get("License") or ""
+).strip()
+assert license_expression.upper() == "MIT", f"unexpected wheel license: {license_expression!r}"
+distribution = importlib.metadata.distribution("biosignal-analysis-suite")
+license_files = [
+    str(item)
+    for item in (distribution.files or [])
+    if Path(str(item)).name.upper().startswith(("LICENSE", "COPYING"))
+]
+source_license_files = [
+    path.name
+    for path in source_root.iterdir()
+    if path.is_file() and path.name.upper().startswith(("LICENSE", "COPYING"))
+]
+if source_license_files:
+    assert license_files, (
+        "source has license file(s) "
+        f"{source_license_files}, but the wheel includes none"
+    )
+else:
+    assert not license_files, f"wheel has an unexpected license file: {license_files}"
 
 manifest = load(work / "run-ecg" / "manifest.json")
 assert manifest["status"] == "success", manifest["status"]
@@ -220,6 +244,8 @@ result = {
     "report_css_bytes": len(assets.joinpath("report.css").read_bytes()),
     "report_svg_bytes": len(assets.joinpath("wave.svg").read_bytes()),
     "openpyxl_installed": importlib.util.find_spec("openpyxl") is not None,
+    "license_expression": license_expression,
+    "license_files": license_files,
     "provenance_sha256": provenance_sha256,
 }
 print(json.dumps(result, ensure_ascii=False, indent=2))
@@ -525,6 +551,8 @@ def main(argv: list[str] | None = None) -> int:
         "provenance_sha256": first_manifest.get("provenance_sha256", ""),
         "schema_checks": len(validation_payload["validated"]),
         "report_html_bytes": validation_payload["report_html_bytes"],
+        "license_expression": validation_payload["license_expression"],
+        "license_files": validation_payload["license_files"],
     }
     (run_dir / "smoke_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"

@@ -13,7 +13,7 @@ MD = """# 测试报告
 
 ### 图 1 | 实际执行流程
 
-[图 1 矢量版](figures/fig1_framework.svg)
+[查看 SVG / 原图（图 1）](figures/fig1_framework.svg)
 """
 
 FLOW = (

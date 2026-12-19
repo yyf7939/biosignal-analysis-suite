@@ -126,8 +126,11 @@ ERP、连接/因果分析等任务时会触发。
 DSH 的分析调用统一使用严格模式：
 
 ```powershell
-python -m biosig run --request <request.json> --out runs/<name> --require-complete
+python -m biosig run --request <request.json> --require-complete
 ```
+
+默认生成唯一目录；如显式指定 `--out`，必须是新目录或空目录，已有运行不会
+被覆盖。中断恢复见 4.5 节。
 
 | 退出码 | 含义 | agent 动作 |
 |---|---|---|
@@ -158,6 +161,81 @@ Agent 应知道以下新入口：
 - 报告自动带 COBIDAS/TRIPOD 清单；`missing` 项必须在答复中说明，不能忽略；
 - AAMI 评价必须有逐搏标注；没有标注时报告显式 missing，agent 不得编造 Se/PPV；
 - BIDS/EDF/BDF/WFDB 读取后仍按原 M1-M4 流程走；不要绕过 `plan` 直接执行。
+
+### 4.5 运行目录、原子产物与断点恢复
+
+默认每次运行创建唯一目录（`runs/<run_id>`）；不要用固定目录重复跑。显式
+`--out` 只接受新目录或空目录，已有非空运行一律拒绝覆盖；`--runs-dir` 可改
+父目录。运行期间 `<run>/run.lock` 使用操作系统文件锁（Windows
+`msvcrt.locking`，Linux `flock`），进程异常退出后锁自动释放；metadata 文件
+可能保留，但不会阻止下一次取得锁。
+
+大数组（包括模型/HRV/中间信号及 bundle 中重复引用）写入内容寻址的
+`<run>/blobs/<sha256>.npy`；`manifest.json`、`results.json`、artifact 摘要和
+step checkpoint 只保留 `__array_ref__`（相对路径、dtype、shape、SHA-256、
+size）。所有关键 JSON/NPY 使用同目录临时文件、flush/fsync、replace 发布；
+日志只追加不清空。加载器只接受运行根内、无对象 pickle 的 NPY，并校验
+路径、大小、dtype/shape 和哈希。
+
+中断后使用：
+
+```powershell
+python -m biosig run --resume runs/<run_id> --require-complete
+```
+
+恢复会校验原 request、plan、规则版本/hash、输入和标注 hash、配置与运行时
+环境；只复用已提交成功的连续 step prefix，失败/跳过步骤及其后续步骤重做，
+不把 running/failed 当成功，不在最终 manifest/results 发布前留下假完成报告。
+已完成运行（`status` 非 `failed`）直接返回已保存结果；`status=failed` 的目录
+会从首个失败/未提交 step 起重做，而不是把失败返回成成功。旧版（无 `run_state.json`）目录明确拒绝
+resume，但仍可 `render --run` 读取。checkpoint 使用允许名单 dataclass codec
+与安全 NPY/JSON，不通过未知类 import，也不反序列化 pickle/joblib。
+
+**模型信任边界**：`run_state.json`/checkpoint 中的记录不是本次进程的授权。
+原运行若通过 `--trust-model` 显式信任外部 `.joblib`，resume 必须再次为该
+**固定路径**传 `--trust-model`，并校验保存的 SHA-256 未变；无参数不会从 JSON
+自授权，旧 checkpoint 没有内容哈希时明确拒绝。历史内部 model registry 也不
+自动恢复为本次可信模型：恢复时清空该 registry，从最早的模型生产 step 起重做
+并重新登记；没有可重做模型 step 时忽略历史条目，可能需要模型的步骤会 skip，
+绝不会因此调用 joblib。已完成运行仍只读返回，不要求外部模型文件存在，也不
+加载任何模型。joblib 只在当前进程登记的训练产物或本次显式信任路径上加载。
+
+边界：意外中断发生在某个 step 内部时，该 step 会被重做（不会把 running
+当成功）；如果该 step 对**外部系统**有不可重放的副作用，需要由外部系统自行
+去重。模型 `.joblib`、图件等文件不是内容寻址 blob；`run.lock` 的元数据文件
+会保留，真正互斥由 OS 锁保证。
+
+体积权衡（同一 Eye 输入的独立实测）：整个新运行目录 12,002,833 B，旧目录
+4,281,421 B；JSON 合计新 177,018 B、旧 907,043 B；新 blob 为 8,451,256 B。
+JSON 显著缩小，但可恢复的中间波形/数组 blob 带来额外磁盘开销；这些 blob 是
+resume 所需数据，不用删数据换取目录变小。
+
+### 4.6 逐记录 QC 图件：默认收敛、离线全量
+
+配对的多记录分析仍保留正文配对模板选出的 7 张图，单记录原报告行为不变。所有
+成功记录的完整 Welch 频轴/PSD、逐频带逐通道功率、电极标签/可用位置、QC 指标
+与 flags、配对角色和来源写入 `<run>/qc_record_index.json`，大数组仍走 P2 的
+`blobs/*.npy` 引用层；这一步不删除分析、不删配对、不影响严格交付。
+
+默认只在**已有** QC flags/bad channels 或配对 missing/duplicate/invalid 明确
+涉及记录时，生成 PSD/topomap 附图。附图写入独立的 `<run>/qc_figures/`，索引
+写入 `<run>/qc_figure_index.json`（记录 ID、触发原因、图型、PNG/SVG 链接、
+来源 step）。正文 `figure_index.json` 不包含这些图；报告使用独立的 QC 附录
+章节链接两者。无异常时报告只有正文图，仍可在附录看到全记录数值索引。
+
+完整逐记录图必须显式离线选入：
+
+```powershell
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-all --mode all
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-one --mode all --signal-id <id>
+python -m biosig qc-figures --from-run runs/<run-id> --out runs/<run-id>-qc-subject --mode all --subject <subject>
+```
+
+命令只读已校验的 PSD/QC/坐标索引和 blob，不打开原始信号文件、不重算 PSD；
+每个可导出记录生成 PSD 和（有足够已知电极位置时）topomap，缺位置只省略适用图
+并在索引/报告写明。同一受试者 background/arithmetic 的 topomap 使用共同色标。
+没有 `qc_record_index.json` 的旧存档会明确拒绝；旧报告仍可 `render`。
+未使用配对模板的多记录请求仍沿用原有正文选图，不会被强行改写为配对布局。
 
 ---
 

@@ -56,7 +56,14 @@ POSITIONS = {
 }
 
 
-def _save(ctx: RunContext, fig, name: str, caption: str, kind: str) -> Figure:
+def _save(
+    ctx: RunContext,
+    fig,
+    name: str,
+    caption: str,
+    kind: str,
+    metadata: dict[str, Any] | None = None,
+) -> Figure:
     safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "figure"
     if safe != name:
         from hashlib import sha256
@@ -70,7 +77,12 @@ def _save(ctx: RunContext, fig, name: str, caption: str, kind: str) -> Figure:
     reserved.add(safe)
     base = Path(ctx.path("figures", f"{safe}.png")).with_suffix("")
     paths = save_figure(fig, base, formats=("png", "svg"), dpi=300)
-    return Figure(path=paths["png"], caption=caption, kind=kind, metadata={"svg": paths["svg"]})
+    return Figure(
+        path=paths["png"],
+        caption=caption,
+        kind=kind,
+        metadata={"svg": paths["svg"], **(metadata or {})},
+    )
 
 
 @register("viz.timeseries")
@@ -142,17 +154,50 @@ class PSDPlot(BaseCapability):
 
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         spectral: SpectralResult = inputs["spectral"]
+        signal_id = str(spectral.metadata.get("signal_id", ""))
+        method_value = str(getattr(spectral, "method", "welch"))
+        method = "DPSS" if method_value.startswith("multitaper") else "Welch"
+        channels = list(spectral.ch_names[: int(params.get("max_channels", 8))])
+        max_freq = float(spectral.freqs[-1]) if len(spectral.freqs) else 60.0
+        display_max = min(60.0, max_freq)
+        unit = _units(spectral.metadata.get("units"))
         fig, ax = plt.subplots(figsize=(7, 4))
-        for i, ch in enumerate(spectral.ch_names[: int(params.get("max_channels", 8))]):
+        for i, ch in enumerate(channels):
             positive = np.ma.masked_less_equal(spectral.psd[i], 0)
             ax.semilogy(spectral.freqs, positive, lw=1, label=ch)
         ax.set_xlabel("Frequency (Hz)")
-        ax.set_ylabel(f'PSD ({_units(spectral.metadata.get("units"))}²/Hz)')
-        ax.set_xlim(0, min(60, spectral.freqs[-1] if len(spectral.freqs) else 60))
-        ax.set_title(f'Welch PSD  /  {spectral.metadata.get("signal_id","")}', loc="left")
+        ax.set_ylabel(f"PSD ({unit}²/Hz)")
+        ax.set_xlim(0, display_max)
+        ax.set_title(f"{method} PSD  /  {signal_id}", loc="left")
         ax.legend(fontsize=8, loc="upper left", bbox_to_anchor=(1,1))
         fig.tight_layout()
-        return ModuleResult(outputs={"figure": _save(ctx, fig, f"psd_{params.get('name', 'signal')}", "各通道功率谱", "psd")})
+        channel_text = ", ".join(channels)
+        range_text = f"显示 0–{display_max:g} Hz"
+        if max_freq > display_max + 1e-9:
+            range_text += f"（频率轴至 {max_freq:g} Hz）"
+        caption = (
+            f"{signal_id} 的 {method} 功率谱；{len(channels)} 个通道（{channel_text}）；"
+            f"{range_text}；单位 {unit}²/Hz；每通道一条曲线"
+        )
+        return ModuleResult(
+            outputs={
+                "figure": _save(
+                    ctx,
+                    fig,
+                    f"psd_{params.get('name', 'signal')}",
+                    caption,
+                    "psd",
+                    {
+                        "signal_ids": [signal_id],
+                        "method": method,
+                        "channels": channels,
+                        "display_range_hz": [0.0, display_max],
+                        "spectral_range_hz": [0.0, max_freq],
+                        "units": unit,
+                    },
+                )
+            }
+        )
 
 
 @register("viz.topomap")
@@ -191,12 +236,64 @@ class Topomap(BaseCapability):
             raise SkipStep("requires three mapped electrodes with valid band power")
         fig, ax = plt.subplots(figsize=(5.4,4.6))
         electrode_panel(ax, list(known), list(known.values()), max(known.values()), POSITIONS)
-        sid = spectral.metadata.get("signal_id", "")
-        ax.set_title(f"{band.capitalize()}  /  {sid}  ·  {len(known)} 个电极", loc="left")
+        sid = str(spectral.metadata.get("signal_id", ""))
+        method_value = str(getattr(spectral, "method", "welch"))
+        method = "DPSS" if method_value.startswith("multitaper") else "Welch"
+        bands = spectral.metadata.get("bands") or {}
+        band_hz = bands.get(band)
+        if not (
+            isinstance(band_hz, (list, tuple))
+            and len(band_hz) == 2
+            and float(band_hz[0]) < float(band_hz[1])
+        ):
+            band_hz = None
+        band_text = (
+            f"{band} [{float(band_hz[0]):g}, {float(band_hz[1]):g}) Hz"
+            if band_hz
+            else f"{band} 频带"
+        )
+        unit = _units(spectral.metadata.get("units"))
+        ax.set_title(
+            f"{band_text} · {method} · {len(known)} 电极",
+            loc="left",
+            fontsize=11,
+        )
         cbar = fig.colorbar(ax.collections[0], ax=ax, fraction=.05, pad=.02)
-        cbar.set_label(f'功率 ({_units(spectral.metadata.get("units"))}²)')
-        caption = f"{band} 频带功率，电极位置示意，单图独立色标"
-        return ModuleResult(outputs={"figure": _save(ctx, fig, f"topomap_{band}_{params.get('name', 'signal')}", caption, "topomap")})
+        cbar.set_label(f"功率 ({unit}²)", fontsize=9)
+        cbar.ax.tick_params(labelsize=9)
+        caption = (
+            f"{sid} 的 {method} {band_text} 频带功率；仅显示 {len(known)} 个已知位置的电极"
+            f"（{', '.join(known)}）；电极坐标为示意图、未做空间插值；"
+            f"本图独立色标 0–{max(known.values()):g} {unit}²，不与其他图共用色标"
+        )
+        if band_hz:
+            grid_source = "DPSS 网格含" if method == "DPSS" else "频率网格含"
+            caption += (
+                f"；积分区间 {band_text} 包含 {float(band_hz[0]):g} Hz、"
+                f"不包含 {float(band_hz[1]):g} Hz（{grid_source} "
+                f"{float(band_hz[1]):g} Hz，但该端点不进入积分）"
+            )
+        return ModuleResult(
+            outputs={
+                "figure": _save(
+                    ctx,
+                    fig,
+                    f"topomap_{band}_{params.get('name', 'signal')}",
+                    caption,
+                    "topomap",
+                    {
+                        "signal_ids": [sid],
+                        "method": method,
+                        "band": band,
+                        "band_hz": list(band_hz) if band_hz else None,
+                        "channels": list(known),
+                        "units": unit,
+                        "independent_color_scale": True,
+                        "interpolation": "none",
+                    },
+                )
+            }
+        )
 
 
 @register("viz.connectivity")

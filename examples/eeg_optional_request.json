@@ -1,0 +1,60 @@
+{
+  "request_id": "eeg_optional_example",
+  "goal": "EEG 事件锁时 ITPC、带通 Hilbert DFA 与 DPSS 静态谱；仅使用显式可选配置。",
+  "signals": [
+    {
+      "signal_id": "eeg_optional",
+      "path": "data/eeg_motor_imagery.npz",
+      "modality_hint": "EEG",
+      "units": "uV",
+      "metadata": {
+        "subject_id": "demo-subject",
+        "task": "motor_imagery"
+      }
+    }
+  ],
+  "intent_hints": [
+    "eeg.time_frequency"
+  ],
+  "metadata": {
+    "eeg_optional": {
+      "itpc": {
+        "freqs_hz": [
+          8,
+          10,
+          12
+        ],
+        "n_cycles": 5,
+        "n_resamples": 20,
+        "epoch_tmin_s": -0.2,
+        "epoch_tmax_s": 0.8
+      },
+      "dfa": {
+        "band_hz": [
+          8,
+          13
+        ],
+        "scales_s": [
+          0.05,
+          0.1,
+          0.2
+        ]
+      },
+      "multitaper": {
+        "nw": 3,
+        "k": 5,
+        "nperseg": 256
+      }
+    }
+  },
+  "constraints": {
+    "abort_on_ambiguous": false
+  },
+  "outputs": [
+    "report",
+    "figures",
+    "metrics"
+  ],
+  "seed": 42,
+  "user_role": "researcher"
+}

@@ -75,7 +75,7 @@ class PairedSpectralTests(unittest.TestCase):
         self.assertEqual(paired["valid_pairs"], 2)
         self.assertEqual(paired["status"], "complete")
         self.assertEqual(result.metadata["delivery_status"], "complete")
-        self.assertIn("算术−背景", Path(result.markdown_path).read_text(encoding="utf-8"))
+        self.assertIn("心算−背景", Path(result.markdown_path).read_text(encoding="utf-8"))
         self.assertIn(
             '<a href="paired_spectral.json">',
             Path(result.html_path).read_text(encoding="utf-8"),

@@ -1,0 +1,143 @@
+{
+  "eeg": {
+    "status": "success",
+    "delivery": "complete",
+    "metrics": {
+      "n_events": 40.0,
+      "alpha_mean_uv2": 10.834220138273912,
+      "alpha_max_uv2": 24.323505583597523
+    },
+    "figures": [
+      {
+        "kind": "topomap",
+        "caption": "eeg01 的 Welch alpha [8, 13) Hz 频带功率；仅显示 8 个已知位置的电极（FP1, FP2, C3, C4, T7, T8, O1, O2）；电极坐标为示意图、未做空间插值；本图独立色标 0–24.3235 µV²，不与其他图共用色标；积分区间 alpha [8, 13) Hz 包含 8 Hz、不包含 13 Hz（频率网格含 13 Hz，但该端点不进入积分）",
+        "source_steps": [
+          "three_modalities_eeg_tf_welch_06",
+          "three_modalities_eeg_viz_topomap_08"
+        ],
+        "signal_ids": [
+          "eeg01"
+        ],
+        "source_sha256": "34a44750d7cbb24a89619ff95ecdf1e27b634ce7352ace79d39cb898e2b3a2e7",
+        "source_mode": "figure_index",
+        "asset": "01_topomap.jpg"
+      },
+      {
+        "kind": "psd",
+        "caption": "eeg01 的 Welch 功率谱；8 个通道（Fp1, Fp2, C3, C4, T7, T8, O1, O2）；显示 0–60 Hz（频率轴至 125 Hz）；单位 µV²/Hz；每通道一条曲线",
+        "source_steps": [
+          "three_modalities_eeg_tf_welch_06",
+          "three_modalities_eeg_viz_psd_07"
+        ],
+        "signal_ids": [
+          "eeg01"
+        ],
+        "source_sha256": "6cf89c66b046f9f15adf0869c189ddb35baf4c3fa7b71f29f74e11eb61349302",
+        "source_mode": "figure_index",
+        "asset": "02_psd.jpg"
+      },
+      {
+        "kind": "wave",
+        "caption": "eeg01 真实处理中间记录（前 4 秒截取；原始 / 带通 / 陷波 / 重参考 / ICA 后；单位按数据实际单位；40 个事件；图未叠加事件标记；ICA 实际剔除 1 个成分）",
+        "source_steps": [
+          "three_modalities_eeg_qc_signal_quality_01",
+          "three_modalities_eeg_filter_bandpass_02",
+          "three_modalities_eeg_filter_notch_03",
+          "three_modalities_eeg_preprocess_reference_04",
+          "three_modalities_eeg_artifact_ica_05"
+        ],
+        "signal_ids": [
+          "eeg01"
+        ],
+        "source_sha256": "13bc82f4f6c7ff2408060b38801d97027f27494cbf53179cac68d95de9e5f8af",
+        "source_mode": "figure_index",
+        "asset": "03_wave.jpg"
+      }
+    ]
+  },
+  "emg": {
+    "status": "success",
+    "delivery": "complete",
+    "metrics": {
+      "slope_hz_per_s": -0.9989562562313058,
+      "pvalue": 0.001996007984031936
+    },
+    "figures": [
+      {
+        "kind": "fatigue",
+        "caption": "EMG 疲劳趋势：None（RMS 与中值频率）",
+        "source_steps": [
+          "three_modalities_emg_viz_fatigue_06",
+          "three_modalities_emg_feature_emg_fatigue_04"
+        ],
+        "signal_ids": [
+          "emg01"
+        ],
+        "source_sha256": "602f2ac83ebcbd69c50576910c6ec82370dde4cb50b8895aa3a582a79b946fd5",
+        "source_mode": "plan_fallback",
+        "asset": "01_fatigue.jpg"
+      },
+      {
+        "kind": "fig1_framework",
+        "caption": "实际执行流程（EMG  ·  2 通道  ·  1000 Hz  ·  0 事件  ·  uV）",
+        "source_steps": [
+          "three_modalities_emg_qc_signal_quality_01",
+          "three_modalities_emg_filter_bandpass_02",
+          "three_modalities_emg_filter_notch_03",
+          "three_modalities_emg_feature_emg_fatigue_04",
+          "three_modalities_emg_stats_trend_05"
+        ],
+        "signal_ids": [
+          "emg01"
+        ],
+        "source_sha256": "774e24c0cbaae736adf90f7977a58dd1c06823d27faf3f8b670590d6fb75f647",
+        "source_mode": "figure_index",
+        "asset": "02_fig1_framework.jpg"
+      }
+    ]
+  },
+  "ecg": {
+    "status": "success",
+    "delivery": "complete",
+    "metrics": {
+      "mean_nn_ms": 506.4368636877828,
+      "sdnn_ms": 94.08824840100827,
+      "rmssd_ms": 52.023834133595656,
+      "pnn50": 32.27272727272727,
+      "lf_hf_ratio": 4.354376335771682
+    },
+    "figures": [
+      {
+        "kind": "hrv",
+        "caption": "心率变异性：RR 序列与功率谱",
+        "source_steps": [
+          "three_modalities_ecg_viz_hrv_06",
+          "three_modalities_ecg_feature_hrv_04"
+        ],
+        "signal_ids": [
+          "ecg01"
+        ],
+        "source_sha256": "d5e5473675060726db04eec2925c181cdcb88ed43179afe679be4cabe710c817",
+        "source_mode": "plan_fallback",
+        "asset": "01_hrv.jpg"
+      },
+      {
+        "kind": "fig1_framework",
+        "caption": "实际执行流程（ECG  ·  1 通道  ·  500 Hz  ·  0 事件  ·  mV）",
+        "source_steps": [
+          "three_modalities_ecg_qc_signal_quality_01",
+          "three_modalities_ecg_filter_bandpass_02",
+          "three_modalities_ecg_filter_notch_03",
+          "three_modalities_ecg_feature_hrv_04",
+          "three_modalities_ecg_stats_describe_05"
+        ],
+        "signal_ids": [
+          "ecg01"
+        ],
+        "source_sha256": "430515b11cfcf4d3d304ff0508870d6aacdcfc57897eeedc088a4bccb6f45559",
+        "source_mode": "figure_index",
+        "asset": "02_fig1_framework.jpg"
+      }
+    ]
+  }
+}

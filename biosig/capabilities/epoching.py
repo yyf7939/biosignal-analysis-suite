@@ -31,6 +31,16 @@ def _identity_metadata(signal: Signal) -> dict[str, object]:
     return forwarded
 
 
+def _signal_metadata(signal: Signal) -> dict[str, object]:
+    """Carry physical units and stable identity through event/fixed epoching."""
+    return {
+        **_identity_metadata(signal),
+        "signal_id": signal.signal_id,
+        "modality": signal.modality,
+        "units": signal.units,
+    }
+
+
 @register("epoch.fixed")
 class FixedEpochs(BaseCapability):
     spec = CapabilitySpec(
@@ -78,7 +88,7 @@ class FixedEpochs(BaseCapability):
             sample_ids=[f"{signal.signal_id}:{s / signal.sfreq:.3f}s" for s in starts],
             modality=signal.modality,
             metadata={
-                **_identity_metadata(signal),
+                **_signal_metadata(signal),
                 "window_s": window,
                 "overlap": overlap,
                 "start_samples": starts,
@@ -158,7 +168,13 @@ class EventEpochs(BaseCapability):
             labels=np.asarray(labels),
             sample_ids=sample_ids,
             modality=signal.modality,
-            metadata={**_identity_metadata(signal), "tmin": tmin, "tmax": tmax, "sfreq": signal.sfreq, "dropped_events": dropped},
+            metadata={
+                **_signal_metadata(signal),
+                "tmin": tmin,
+                "tmax": tmax,
+                "sfreq": signal.sfreq,
+                "dropped_events": dropped,
+            },
         )
         baseline = params.get("baseline")
         if baseline:

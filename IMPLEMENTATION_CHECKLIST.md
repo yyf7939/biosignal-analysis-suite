@@ -1,5 +1,3 @@
-# 实施清单：从合成链路到真实数据可用交付
-
 状态图例：`pending` = 未开始；`in_progress` = 实施中；`done` = 已实现并通过测试；`deferred` = 无法完成并附原因/替代方案。
 
 ## A. 能力条目
@@ -44,7 +42,7 @@
 | B8 | 可解释性归因 | `explain.attribution` | M13/M14/M17 | 模型后、报告前 | permutation/occlusion | done |
 | B9 | 外部/跨数据集验证 | `ml.external_validate` | M13 | 训练模型后 | joblib 模型 | done |
 
-## C. 标准与合规（本轮补入五项）
+## C. 标准与合规
 
 | # | 要求 | 能力/入口 | 模块 | 插入位置 | 依赖 | 状态 |
 |---|---|---|---|---|---|---|
@@ -98,7 +96,7 @@ python -m biosig rules verify-audit
 - AAMI 需要逐搏标注；demo 无标注时显式 missing；
 - COBIDAS/TRIPOD 的 missing 项需研究设计与数据治理材料补齐。
 
-## G. 真实数据验收（2026-12-15）
+## G. 真实数据验收
 
 | 项 | 状态 | 证据 |
 |---|---|---|

@@ -81,7 +81,7 @@ python examples/three_modality_examples.py preview
 python examples/three_modality_examples.py check
 ```
 
-各模态合成示例说明（详见 [科学验证状态](docs/scientific-validation.md)）：
+下方列出各模态的合成示例。验证范围见[科学验证文档](docs/scientific-validation.md)。
 
 - **EEG（`eeg01`）**：静息态默认 **Welch PSD** 分析与 **alpha 频段 `[8, 13)` Hz** 功率及空间地形图分布（公开预览：[eeg.html](docs/previews/three-modality/eeg.html)）。
 - **EMG（`emg01`）**：肌肉疲劳评估，采用滑窗 RMS 与中值频率（MF）随时间下降趋势检验（公开预览：[emg.html](docs/previews/three-modality/emg.html)）。
@@ -166,7 +166,7 @@ python -m biosig catalog
 
 ---
 
-## 2. 体系结构（一屏版）
+## 2. 体系结构
 
 ```text
 接入层 ingest
@@ -212,7 +212,7 @@ python -m biosig catalog
 - **默认（Default）**：EEG 静息与通用谱特征默认使用 **Welch PSD**；组间差异检验默认使用 `stats.permutation_test`（500 次置换 + **Benjamini-Hochberg FDR**）；EMG 疲劳默认 1 s / 50% 重叠滑窗 RMS + 中值频率 + `stats.trend`；ECG HRV 默认 R 峰检测 + RR 校正 + 时频 HRV。
 - **显式选用（Explicit / Optional）**：`metadata.eeg_optional` 下的 `multitaper`（等权重 **DPSS** PSD，按需替换静态 Welch）、`itpc`（Morlet ITPC，无 p 值）、`dfa`（DFA1，无 p 值）与 `max_t`（`stats.max_t` 配对符号翻转 max-T 检验），绝不从自然语言自动触发，缺输入显式报错并严格退出码 `2`。`reduce.lda` 为高泄露风险显式选项，默认不启用。
 - **实验性 / 脚手架（Experimental / Scaffolding）**：`eeg.sleep` / `sleep.stage`、`eeg.seizure` / `seizure.detect`、`ecg.arrhythmia`、`ecg.morphology` 与 `feature.ecg_delineation` 仅为研究基线或脚手架。
-- **未实现 / 不可用（Unavailable）**：**Bonferroni 多重比较校正当前不可用**（仓库统计层未实现独立 Bonferroni 校正接口）；**未附带 AAMI 标准数据库基准评测或临床验证结果**。
+- **未实现 / 不可用（Unavailable）**：**Bonferroni 多重比较校正当前不可用**；**未附带 AAMI 标准数据库基准评测或临床验证结果**。
 
 ### 3.2 v0.2 新增能力（31 个）
 
@@ -312,7 +312,7 @@ python tools/check_repo_policy.py --mode candidate
 
 `tools/ci_wheel_smoke.py` 会创建独立 venv，安装 wheel、`jsonschema` 和运行依赖，从源码树外调用 `python -m biosig plan` 与 `run --require-complete`，检查规则库幂等、audit、资源、报告 CSS/SVG、Schema、provenance（含 `wheel:<digest>` release ID）和 Excel optional 状态。
 
-CI 配置在 `.github/workflows/ci.yml`（Windows/Linux × Python 3.11/3.13，执行仓库安全策略、单测、Schema 校验、wheel 构建和源码树外安装冒烟）。**说明**：CI 修复已落地本地工作树，但当前仓库不设远程、也不推送，**远程 CI 尚未运行**。
+GitHub Actions 在 Windows 和 Linux 上使用 Python 3.11 和 3.13，检查仓库文件、运行单元测试和 Schema 校验，并构建和试装 wheel。[查看构建与测试记录](https://github.com/yyf7939/biosignal-analysis-suite/actions)。
 
 测试临时目录默认写到仓库内 `.tmp-tests/`（已被忽略），可用 `BIOSIG_TEST_TMPDIR=<outside-dir>` 覆盖，适用于受限桌面或沙箱环境。
 
@@ -351,7 +351,6 @@ biosignal-analysis-suite/
 
 ## 9. 数据边界、第三方归属与运行 Provenance
 
-- **本地基线，不设远程、不推送**：在负责人明确确认前，不执行提交或推送操作。
 - **默认不纳入版本库**：`runs/`、原始受试者记录、未经审定夹具、私密绝对路径、凭据、模型/归档文件、大于 5 MiB 的文件、生成报告与验证结果。
 - **已审定公开夹具唯一例外**：`tests/fixtures/eeg/` 收录来自 **PhysioNet EEGMMIDB 1.0.0**（**ODC-By 1.0**）的去标识记录与格式转换夹具，逐文件 SHA-256 与归属见 [`tests/fixtures/eeg/ATTRIBUTION.md`](tests/fixtures/eeg/ATTRIBUTION.md) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。新增任何受试者数据前必须完成许可、去标识、校验和与评审。
 - **合规策略检查**：`tools/check_repo_policy.py` 对拟跟踪/已跟踪文件执行路径、隐私、密钥、模型、原始数据和文件大小检查；CI 在每次 checkout 后运行 `--mode tracked`。

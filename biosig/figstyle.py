@@ -105,7 +105,13 @@ def save_figure(
     try:
         for fmt in formats:
             path = Path(f"{base}.{fmt}")
-            fig.savefig(path, dpi=dpi, bbox_inches="tight", pad_inches=.12)
+            kwargs = {"dpi": dpi, "bbox_inches": "tight", "pad_inches": .12}
+            if fmt.lower() == "svg":
+                # Keep clip paths and marker IDs stable across Python processes.
+                with matplotlib.rc_context({"svg.hashsalt": "biosig"}):
+                    fig.savefig(path, metadata={"Date": None}, **kwargs)
+            else:
+                fig.savefig(path, **kwargs)
             paths[fmt] = str(path)
     finally:
         plt.close(fig)

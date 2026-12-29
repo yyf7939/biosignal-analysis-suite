@@ -20,6 +20,7 @@ from ..contracts import (
     ConnectivityResult,
     DelineationResult,
     Figure,
+    FeatureSet,
     ModelResult,
     ModuleResult,
     PortSpec,
@@ -38,7 +39,8 @@ from ..registry import register
 from ..figstyle import FIG_COMPOSITE, PALETTE, apply_style, panel_label, save_figure
 from ..paired import paired_spectral
 from ..figure_rules import (
-    STAGES,
+    stage_label,
+    _ica_removed_sentence,
     _event_count,
     _wave,
     _wave_chain,
@@ -54,6 +56,7 @@ from ..qc_figures import (
 from ..flow_steps import build_flow_graph, build_flow_spec, flow_source_steps, method_steps
 from ..persistence import atomic_write_text
 from ..report_layout import render_html
+from . import fnirs_report
 from .util import BaseCapability
 
 
@@ -136,8 +139,23 @@ def build_report_context(
             task, analysis_type = "sleep", "睡眠分期"
         elif "seizure.detect" in caps:
             task, analysis_type = "seizure", "癫痫检测"
+        elif modality == "MULTIMODAL":
+            task, analysis_type = "multimodal", "多模态分析"
+        elif modality == "FNIRS":
+            task, analysis_type = "fnirs_basic", "fNIRS 逐记录基础分析"
+            if fnirs_report.specialties(bundle):
+                task, analysis_type = "fnirs_advanced", "fNIRS 指定专项"
         elif "feature.hrv" in caps or "ecg.delineate" in caps:
-            task, analysis_type = "ecg", "ECG 形态/HRV"
+            task = "ecg"
+            analysis_type = "ECG 心率与 HRV" if "feature.hrv" in caps else "ECG 波形分析"
+            if any((s.get("params") or {}).get("heart_only") for s in plan.get("steps", [])):
+                analysis_type = "ECG 心率与 RR 间期"
+        elif "feature.emg_fatigue" in caps:
+            task, analysis_type = "emg_fatigue", "肌电疲劳分析"
+        elif "feature.emg_basic" in caps:
+            task, analysis_type = "emg_basic", "肌电基础指标"
+        elif "feature.eeg_basic" in caps:
+            task, analysis_type = "eeg_basic", "脑电时域与频谱"
         elif "aami.evaluate" in caps:
             task, analysis_type = "ecg", "ECG AAMI 评价"
         elif "tf.welch" in caps or "tf.multitaper" in caps or "feature.spectral" in caps:
@@ -203,9 +221,17 @@ def _methods_sentence(rc: ReportContext, ctx: RunContext | None = None) -> str:
     elif rc.modality == "EMG":
         text = f"输入为 EMG，{rc.channels} 通道，{rc.sfreq:g} Hz，{rc.events} 个事件。"
     elif rc.modality == "ECG":
-        text = f"输入为 ECG，{rc.channels} 通道，{rc.sfreq:g} Hz，{rc.events} 个心搏/事件。"
+        text = f"输入为 ECG，{rc.channels} 通道，{rc.sfreq:g} Hz，{rc.events} 个输入事件。"
+    elif rc.modality == "FNIRS":
+        text = f"输入为 fNIRS，采样率、通道数和单位见数据与质量表。共 {rc.events} 个输入事件，仅作核验。"
+    elif rc.modality == "MULTIMODAL" and any(
+        s.get("capability") == "feature.fnirs_basic" for s in rc.plan.get("steps", [])
+    ):
+        text = "按记录分别分析各模态，fNIRS 的事件仅作核验。"
     else:
         text = f"输入模态为 {rc.modality}，{rc.channels} 通道，{rc.sfreq:g} Hz，{rc.events} 个事件。"
+    if any(name in rc.executed for name in ("fnirs.block", "fnirs.glm", "fnirs.activation")):
+        text = text.replace("仅作核验", "按所选任务方法核验并使用")
     text += ("实际执行流程：" + "；".join(multi_flow) + "。" if multi_flow else f"实际执行流程：{flow}。")
     if rc.modality == "EEG" and "epoch.events" not in rc.executed:
         text += "本次未执行事件锁时分段/基线校正，因此不做事件锁时分析。"
@@ -215,16 +241,17 @@ def _methods_sentence(rc: ReportContext, ctx: RunContext | None = None) -> str:
             for step in (rc.plan.get("steps") or [])
             if isinstance(step, dict)
         }
+        estimator = "DPSS" if "tf.multitaper" in paired_caps else "Welch"
         if "stats.max_t" in paired_caps:
             text += (
                 "配对描述统计与心算−背景差值单独列出；"
                 "显式 max-T 推断见独立表格，二者不混用。"
-                "配对描述汇总在同一 DPSS 谱上于报告阶段派生，不消费 max-T 输出。"
+                f"配对描述汇总在同一 {estimator} 谱上于报告阶段派生，不消费 max-T 输出。"
             )
         else:
             text += (
                 "配对分析仅给出描述统计与心算−背景差值，不做推断检验；"
-                "该汇总在同一 DPSS 谱上于报告阶段派生。"
+                f"该汇总在同一 {estimator} 谱上于报告阶段派生。"
             )
     return text
 
@@ -1003,7 +1030,7 @@ class CollectBundle(BaseCapability):
         title="结果汇总",
         description="把多个终端结果端口收集为一个 bundle，供报告导出使用。",
         stage="report",
-        modalities=("EEG", "EMG", "ECG", "ANY", "UNKNOWN"),
+        modalities=("EEG", "EMG", "ECG", "FNIRS", "ANY", "UNKNOWN"),
         input_ports={},
         output_ports={"bundle": PortSpec("bundle", "bundle", True, "结果字典")},
         params_schema={
@@ -1026,7 +1053,7 @@ class ExportReport(BaseCapability):
         title="报告导出",
         description="生成含方法、质量、结果、统计、符号表与溯源的 Markdown + HTML 报告。",
         stage="report",
-        modalities=("EEG", "EMG", "ECG", "ANY", "UNKNOWN"),
+        modalities=("EEG", "EMG", "ECG", "FNIRS", "ANY", "UNKNOWN"),
         input_ports={"bundle": PortSpec("bundle", "bundle", True, "结果 bundle")},
         output_ports={"report": PortSpec("report", "report", True, "报告文件")},
         params_schema={
@@ -1045,10 +1072,13 @@ class ExportReport(BaseCapability):
         title = params.get("title", "生理信号分析报告")
         plan = ctx.metadata.get("plan", {})
         include_figures = bool(params.get("include_figures", True))
-        paired = paired_spectral(ctx.request, bundle)
+        optical = bool(fnirs_report.summaries(bundle))
+        paired = None if optical else paired_spectral(ctx.request, bundle)
         qc_index: dict[str, Any] | None = None
         qc_figure_index: dict[str, Any] | None = None
-        if len(ctx.request.signals) > 1:
+        # The spectral appendix assumes a PSD for each record. Optical QC is
+        # already reported per record and per channel in the main tables.
+        if len(ctx.request.signals) > 1 and not optical:
             qc_index = build_qc_record_index(ctx, bundle, paired)
             if include_figures:
                 try:
@@ -1113,7 +1143,8 @@ def _render(
     qc_figure_index: dict[str, Any] | None = None,
 ):
     apply_style(font_size=8)
-    if paired is None:
+    optical = fnirs_report.summaries(bundle)
+    if paired is None and not optical:
         paired = paired_spectral(ctx.request, bundle)
     rc = build_report_context(ctx, bundle, plan, paired=paired)
     if paired is not None:
@@ -1161,6 +1192,26 @@ def _render(
         }
     optional_state = _optional_eeg_state(plan, bundle, ctx)
     _apply_optional_eeg_delivery(optional_state, ctx)
+    delivery = ctx.metadata["delivery"]
+    specialist_outputs = (plan.get("metadata") or {}).get("signal_outputs", {})
+    for label, ref in specialist_outputs.items():
+        step = ref.partition(".")[0]
+        if step in ctx.metadata.get("passthrough_warnings", {}):
+            message = f"专项 {label} 未完成，保留原始输入"
+        elif bundle.get(ref.replace(".", "_")) is None:
+            message = f"专项结果缺失 {label}"
+        else:
+            continue
+        if delivery["status"] == "complete":
+            delivery["status"] = "partial"
+        delivery["reasons"].append(message)
+    for record in (*optical.values(), *fnirs_report.specialties(bundle).values()):
+        for reason in record.get("unmet") or []:
+            if delivery["status"] == "complete":
+                delivery["status"] = "partial"
+            message = f"fNIRS {record['signal_id']} 未交付：{reason}"
+            if message not in delivery["reasons"]:
+                delivery["reasons"].append(message)
     aami_notice = _aami_notice(ctx, bundle, plan)
     gallery, omissions = [], []
     if include_figures and paired is not None:
@@ -1178,7 +1229,27 @@ def _render(
         "",
     ]
 
+    seed_info = (plan.get("metadata") or {}).get("analysis_seed")
+    if seed_info and ctx.metadata["delivery"]["status"] == "complete":
+        parent = seed_info.get("parent")
+        source = f"（继承自 {parent['code']}）" if parent else ""
+        md += [f"- 分析种子：`{seed_info['code']}` · 版本 {seed_info['version']}{source}", ""]
     md += ["## 1. 数据与质量", ""]
+    alignment = (plan.get("metadata") or {}).get("label_alignment")
+    if alignment:
+        status = "经确认通过" if alignment["status"] == "confirmed" else "通过"
+        ref = "已核对所提供的独立标注字段" if alignment["independent_reference"] else "未提供独立实验日志，无法核实真实刺激语义"
+        md += [f"标签核对{status}，本批 {alignment['records']} 条记录，"
+               f"规范化或映射 {len(alignment['normalized'])} 项。{ref}。", ""]
+    extension = (plan.get("metadata") or {}).get("extension")
+    if extension:
+        md += [
+            f"沿用基准运行 {extension['baseline_run']} 的分析流程。原有 {extension['baseline_records']} 条，"
+            f"新增 {len(extension['added'])} 条，合计 {extension['total_records']} 条记录，全部重新计算。",
+            "",
+        ]
+        if extension["environment_changed"]:
+            md += ["本次代码或依赖环境与基准运行有差异。", ""]
     md += ["### 表 | 数据与质量", ""]
     md += _table(
         ["信号", "模态", "通道数", "采样率(Hz)", "单位", "时长(s)", "事件数", "质量标记"],
@@ -1186,22 +1257,25 @@ def _render(
     )
     md += [""]
     md += ["### 表 | 报告上下文", ""]
+    per_record = bool(optical) and len(ctx.request.signals) > 1
     md += _table(
         ["项目", "值"],
         [
             ["模态", rc.modality],
             ["任务", rc.task],
             ["分析类型", rc.analysis_type],
-            ["通道数", str(rc.channels)],
-            ["采样率(Hz)", f"{rc.sfreq:g}"],
-            ["单位", rc.units or "unknown"],
+            ["通道数", "见逐记录表" if per_record else str(rc.channels)],
+            ["采样率(Hz)", "见逐记录表" if per_record else f"{rc.sfreq:g}"],
+            ["单位", "见逐记录表" if per_record else rc.units or "unknown"],
             ["事件数", str(rc.events)],
             ["执行状态", "degraded（存在缺失/跳过分支）" if ctx.metadata.get("degraded") else "completed"],
             ["目标交付", str((ctx.metadata.get("delivery") or {}).get("status", "complete"))],
         ],
     )
     md += [""]
-    warnings = plan.get("warnings", [])
+    warnings = list(plan.get("warnings") or [])
+    for messages in ctx.metadata.get("passthrough_warnings", {}).values():
+        warnings.extend(messages)
     identification = plan.get("identification", {}) or {}
     for stream in identification.get("streams", []) or []:
         if isinstance(stream, dict) and stream.get("needs_confirmation"):
@@ -1219,6 +1293,25 @@ def _render(
     flow_spec = build_flow_spec(ctx, rc) if include_figures else None
     framework = _framework_figure(ctx, rc, flow_spec=flow_spec) if include_figures else None
     md += ["## 2. 方法与流程", ""]
+    requested = (plan.get("metadata") or {}).get("signal_methods", {})
+    if requested:
+        from ..method_routes import catalog
+        routes = catalog()
+        md += ["**明确指定的分析与限制**", ""]
+        for name in requested:
+            md.append(f"- `{name}`　{routes.get(name, {}).get('description', '')}")
+        md.append("")
+        rows = []
+        for label, ref in (plan["metadata"].get("signal_outputs") or {}).items():
+            value = bundle.get(ref.replace(".", "_"))
+            if value is None or ref.partition(".")[0] in ctx.metadata.get("passthrough_warnings", {}):
+                summary = "未交付"
+            else:
+                summarize = getattr(value, "summary", None)
+                summary = _short_json(summarize())[:200] if callable(summarize) else type(value).__name__
+            rows.append([label, ref, summary])
+        if rows:
+            md += _table(["专项结果", "结果端口", "摘要"], rows) + [""]
     if framework:
         rel = _rel(framework.path, ctx.workdir)
         md += [f"![kind:flow]({rel})", "", "### 图 1 | 研究流程与分析方法", ""]
@@ -1251,13 +1344,27 @@ def _render(
     curated: list[Figure] = []
     if include_figures:
         curated = gallery if paired is not None else _curated_figures(ctx, bundle, rc)
+        curated.extend(fnirs_report.figures(ctx, bundle))
+        curated.extend(fnirs_report.specialty_figures(ctx, bundle))
         itpc_figure = _itpc_reference_figure(ctx, bundle, plan)
         if itpc_figure is not None:
             curated.append(itpc_figure)
         omissions.extend(ctx.metadata.get("figure_omissions", []))
+        for figure in curated:
+            if figure.metadata.get("source_steps"):
+                continue
+            for step in plan.get("steps", []):
+                step_id = step.get("step_id")
+                if step_id and bundle.get(f"{step_id}_figure") is figure:
+                    producers = [ref.split(".")[0] for ref in step.get("inputs", {}).values()
+                                 if not ref.startswith("source:")]
+                    figure.metadata["source_steps"] = producers + [step_id]
+                    break
         figure_index(ctx, [framework, *curated], omissions)
         ctx.metadata["figure_index"] = ctx.path("figure_index.json")
-        md += ["## 7. 图表", "", "[图件清单与来源](figure_index.json)", ""]
+        if curated or omissions:
+            md += ["## 7. 图表", ""]
+        md += ["[图件清单与来源](figure_index.json)", ""]
         md += [f"- {note}" for note in omissions]
         for i, fig in enumerate(curated, start=2):
             rel = _rel(fig.path, ctx.workdir)
@@ -1477,6 +1584,106 @@ def _descriptive_stats_block(stats: list[StatsResult]) -> list[str]:
     return md
 
 
+def _basic_results(bundle: dict[str, Any]) -> list[str]:
+    """Report only measured metrics. Keep unlike records, units and methods separate."""
+    eeg, emg, hrv, spectrum, fatigue, onsets = [], [], [], [], [], []
+    emg_labels = {"rms": "RMS", "mav": "MAV", "iemg": "iEMG",
+                  "median_frequency_hz": "MDF (Hz)", "mean_frequency_hz": "MNF (Hz)"}
+    emg_keys = [key for key in emg_labels if any(isinstance(item, FeatureSet)
+                and item.metadata.get("source") == "feature.emg_basic"
+                and key in item.metadata["metrics"] for item in bundle.values())]
+    eeg_ids = set()
+    notes = []
+    for item in bundle.values():
+        if not isinstance(item, FeatureSet) or not len(item.X):
+            continue
+        meta = item.metadata
+        source = meta.get("source")
+        if meta.get("fatigue_slopes"):
+            for channel, slope in meta["fatigue_slopes"].items():
+                fatigue.append([meta["signal_id"], channel, _fmt(meta["window_s"]), len(item.X),
+                                _fmt(slope["first_hz"]), _fmt(slope["last_hz"]),
+                                _fmt(slope["slope_hz_per_s"]), _fmt(slope["r2"])])
+            continue
+        if source == "feature.emg_onset":
+            for channel, value in zip(meta["channels"], meta["onsets_s"]):
+                onsets.append([meta["signal_id"], channel, _fmt(value) if value is not None else "未检出"])
+            continue
+        if source not in {"feature.eeg_basic", "feature.emg_basic", "feature.hrv"}:
+            continue
+        sid = meta["signal_id"]
+        notes.extend(f"{sid} · {warning}" for warning in meta.get("warnings", []))
+        if source == "feature.hrv":
+            hrv.append((sid, dict(zip(item.feature_names, item.X[0]))))
+            continue
+        is_eeg = source == "feature.eeg_basic"
+        if is_eeg:
+            eeg_ids.add(sid)
+        values = item.X[0].reshape(len(meta["channels"]), len(meta["metrics"]))
+        for ch, data in zip(meta["channels"], values):
+            prefix = [sid, ch, meta["units"]]
+            if is_eeg:
+                eeg.append(prefix + [_fmt(value) for value in data])
+            else:
+                row = dict(zip(meta["metrics"], data))
+                emg.append(prefix + [_fmt(meta["duration_s"])] + [_fmt(row.get(k, "NA")) for k in emg_keys])
+
+    for result in bundle.values():
+        if not isinstance(result, SpectralResult) or result.metadata.get("signal_id") not in eeg_ids:
+            continue
+        meta = result.metadata
+        relative = meta.get("relative_band_power", {})
+        for band, frac in relative.items():
+            power = np.asarray(result.band_power[band])
+            frac = np.asarray(frac)
+            valid = np.isfinite(frac)
+            method = "DPSS" if result.method.startswith("multitaper") else "Welch"
+            spectrum.append([meta["signal_id"], method, band, f"{meta['units']}²", _fmt(power.mean()),
+                             _fmt(100 * frac[valid].mean()) if valid.any() else "NA"])
+        missing = sorted(set(meta.get("bands", {})) - set(relative))
+        if missing:
+            notes.append(f"{meta['signal_id']} · 频点不足，无法计算 {', '.join(missing)} 频带功率。")
+
+    md = []
+    if eeg:
+        md += ["### 表 | EEG 全段时域特征", ""]
+        md += _table(["信号", "通道", "单位", "均值", "标准差", "RMS", "峰峰值"], eeg) + [""]
+    if spectrum:
+        md += ["### 表 | EEG 频带功率（通道均值）", ""]
+        md += _table(["信号", "估计方法", "频带", "功率单位", "绝对功率", "相对功率 (%)"], spectrum)
+        md += ["", "各通道按可积分频带的功率总和归一化，再对有效通道取均值。总功率为零时不计算比例。", ""]
+    if emg:
+        md += ["### 表 | EMG 全段指标", ""]
+        md += _table(["信号", "通道", "幅度单位", "时长 (s)"] + [emg_labels[key] for key in emg_keys], emg)
+        md += [""]
+        if "iemg" in emg_keys:
+            md += ["iEMG 为全段绝对幅值对时间的积分，单位为幅度单位乘秒。", ""]
+    if fatigue:
+        md += ["### 表 | 肌电疲劳趋势（描述性）", ""]
+        md += _table(["信号", "通道", "窗长 (s)", "窗数", "首窗 MDF (Hz)", "末窗 MDF (Hz)", "斜率 (Hz/s)", "R²"], fatigue) + [""]
+    if onsets:
+        md += ["### 表 | 肌电激活起点", ""]
+        md += _table(["信号", "通道", "距记录起点 (s)"], onsets) + [""]
+    if hrv:
+        title_time = "ECG 心率与时域 HRV" if any("sdnn_ms" in row for _, row in hrv) else "ECG 心率与 RR 间期"
+        for title, metrics in [
+            (title_time, [("mean_hr_bpm", "心率 (bpm)"), ("mean_nn_ms", "MeanNN (ms)"),
+                                   ("sdnn_ms", "SDNN (ms)"), ("rmssd_ms", "RMSSD (ms)"), ("pnn50", "pNN50 (%)")]),
+            ("ECG 频域 HRV", [("lf_power_ms2", "LF (ms²)"), ("hf_power_ms2", "HF (ms²)"),
+                             ("lf_hf_ratio", "LF/HF")]),
+        ]:
+            columns = [(k, label) for k, label in metrics if any(k in row for _, row in hrv)]
+            if columns:
+                rows = [[sid] + [_fmt(row.get(k, "NA")) for k, _ in columns] for sid, row in hrv
+                        if any(k in row for k, _ in columns)]
+                md += [f"### 表 | {title}", ""] + _table(["信号"] + [label for _, label in columns], rows) + [""]
+    if notes:
+        md += [f"- {note}" for note in notes] + [""]
+    md += fnirs_report.results(bundle, _table)
+    md += fnirs_report.specialty_results(bundle, _table)
+    return md
+
+
 def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = None) -> list[str]:
     models = [v for v in bundle.values() if isinstance(v, ModelResult)]
     stats = [v for v in bundle.values() if isinstance(v, StatsResult)]
@@ -1485,7 +1692,7 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
     max_t = [s for s in stats if s.test == "max_t_paired"]
     inference = [s for s in stats if not _is_descriptive_stats(s) and s.test != "max_t_paired"]
     has_inference = bool(inference or max_t)
-    spectra = [v for v in bundle.values() if isinstance(v, SpectralResult)]
+    spectra = [v for v in bundle.values() if isinstance(v, SpectralResult) and v.band_power]
     if model and has_inference:
         title = "模型性能、统计描述与推断" if descriptive else "模型性能与统计推断"
     elif model:
@@ -1495,8 +1702,31 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
     else:
         title = "统计描述"
     heading = f"## 3. 主要结果：{title}"
-    md = [heading, ""]
+    basic = _basic_results(bundle)
+    md = [heading, ""] + basic
     if not models and not stats:
+        if basic:
+            modalities = {item.modality for item in bundle.values() if isinstance(item, FeatureSet)}
+            if fnirs_report.summaries(bundle):
+                modalities.discard("FNIRS")
+                modalities.add("fNIRS")
+            prefix = next(iter(modalities)) if len(modalities) == 1 else "多模态"
+            if "fNIRS" in modalities and len(modalities) > 1:
+                title = "多模态基础分析"
+            elif paired is not None:
+                title = "EEG 基础与配对分析"
+            elif any(isinstance(item, FeatureSet) and item.metadata.get("fatigue_slopes")
+                     for item in bundle.values()):
+                title = f"{prefix} 肌电疲劳分析"
+            elif any(isinstance(item, FeatureSet) and item.metadata.get("heart_only")
+                     for item in bundle.values()):
+                title = "ECG 心率与 RR 间期"
+            else:
+                title = f"{prefix} 基础分析"
+            if fnirs_report.specialties(bundle):
+                title = f"{prefix} 指定专项与质量结果"
+            md[0] = f"## 3. 主要结果：{title}"
+            return md
         if spectra and paired is None:
             bands: list[str] = []
             units: set[str] = set()
@@ -1542,7 +1772,7 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
         md += _max_t_block(max_t, paired)
     if inference:
         tasks = [str((s.metadata or {}).get("task", "")) for s in inference]
-        if len(inference) <= 8 and all(tasks):
+        if len(inference) <= 8 and all(tasks) and all(s.test == "linear_trend_permutation" for s in inference):
             md += ["### 表 | 主动肌趋势检验", ""]
             rows = []
             for s in inference:
@@ -1551,13 +1781,14 @@ def _results_section(bundle: dict[str, Any], paired: dict[str, Any] | None = Non
                     [
                         (s.metadata or {}).get("task", ""),
                         _feature_label(feature),
+                        s.per_feature[0].get("n", "NA") if s.per_feature else "NA",
+                        s.metadata.get("n_permutations", "NA"),
                         _fmt(s.statistic),
                         _fmt(s.pvalue),
                         _fmt(s.effect_size),
                     ]
                 )
-            md += _table(["任务", "主动肌指标", "斜率(Hz/s)", "p", "R²"], rows)
-            md += ["", "p 为 500 次置换检验；n=19 个 1 s 窗/任务。", ""]
+            md += _table(["任务", "主动肌指标", "窗数", "置换次数", "斜率(Hz/s)", "p", "R²"], rows) + [""]
         else:
             md += ["### 表 | 统计检验汇总", ""]
             rows = []
@@ -1773,43 +2004,36 @@ def _explain_section(bundle: dict[str, Any]) -> list[str]:
 
 
 def _compliance_section(ctx: RunContext, bundle: dict[str, Any], rc: ReportContext) -> list[str]:
-    has_model = any(isinstance(v, ModelResult) for v in bundle.values())
-    has_eeg = rc.modality == "EEG"
-    if not has_eeg and not has_model:
+    results = [item for item in bundle.values() if isinstance(item, ComplianceResult)]
+    if not results:
+        if rc.modality == "EEG":
+            return ["## 5. 规范与合规", "",
+                    "按 COBIDAS MEEG 整理报告时，请核对采集参考、坏道处理、伪迹剔除及有效数据量。"
+                    "本次没有可用的合规清单结果。", ""]
         return []
     md = ["## 5. 规范与合规", ""]
-    try:
-        from .compliance import build_cobidas, build_tripod
-
-        if has_eeg:
-            cobidas = build_cobidas(ctx, bundle)
-            md += ["### 表 | COBIDAS MEEG 清单", ""]
-            md += _table(
-                ["条目", "要求", "状态", "证据"],
-                [[i["id"], i["requirement"], i["status"], i["evidence"]] for i in cobidas["items"]],
-            )
-            md += ["", f"缺失项：{', '.join(cobidas['missing']) if cobidas['missing'] else '无'}", ""]
-        if has_model:
-            tripod = build_tripod(ctx, bundle)
-            md += ["### 表 | TRIPOD+AI 清单", ""]
-            md += _table(
-                ["条目", "要求", "状态", "证据"],
-                [[i["id"], i["requirement"], i["status"], i["evidence"]] for i in tripod["items"]],
-            )
-            md += ["", f"缺失项：{', '.join(tripod['missing']) if tripod['missing'] else '无'}", ""]
-    except Exception as exc:
-        md += [f"合规清单生成失败（显式记录）：{exc}", ""]
+    for result in results:
+        label = {"cobidas": "COBIDAS MEEG", "tripod": "TRIPOD+AI",
+                 "both": "COBIDAS MEEG 与 TRIPOD+AI"}[result.framework]
+        md += [f"### 表 | {label} 清单", ""]
+        md += _table(["条目", "要求", "状态", "证据"],
+                     [[i["id"], i["requirement"], i["status"], i["evidence"]] for i in result.items])
+        md += ["", f"缺失项　{', '.join(result.missing) or '无'}", ""]
     return md
 
 
 def _aami_requested(ctx: RunContext, bundle: dict[str, Any], plan: dict[str, Any]) -> bool:
     if any(isinstance(v, AAMIResult) and _aami_valid(v) for v in bundle.values()):
         return True
-    goal = str(ctx.request.goal or "").lower()
+    from ..selection import goal_parts
+    goal, excluded = goal_parts(str(ctx.request.goal or ""))
+    if any(term in excluded for term in ("aami", "ec57", "逐搏分类评")):
+        return False
     hints = " ".join(str(x).lower() for x in (ctx.request.intent_hints or []))
     steps = {str(s.get("capability", "")) for s in (plan.get("steps") or []) if isinstance(s, dict)}
     return (
-        "aami" in goal
+        "aami" in (plan.get("metadata") or {}).get("signal_methods", {})
+        or "aami" in goal
         or "ec57" in goal
         or "aami" in hints
         or "ec57" in hints
@@ -1912,19 +2136,28 @@ def _curated_figures(ctx: RunContext, bundle: dict[str, Any], rc: ReportContext)
         wave = _intermediate_wave_figure(ctx, rc)
         if wave is not None:
             figures.append(wave)
-        elif not (ctx.metadata.get("plan") or {}).get("steps"):
+        elif not (ctx.metadata.get("plan") or {}).get("steps") and not fnirs_report.summaries(bundle):
             # Legacy/unit contexts without a plan can still use the
             # representative illustrative figure.  A real run must never
             # guess a processing chain when captured stages are missing.
             figures.append(_signal_processing_figure(ctx, rc))
     except Exception as exc:
         ctx.metadata.setdefault("figure_omissions", []).append(f"处理示例未生成：{exc}")
-    psd_figure = next((f for f in all_figures if f.kind == "psd"), None)
-    topomap_figure = next((f for f in all_figures if f.kind == "topomap"), None)
-    if psd_figure is not None:
-        figures.append(psd_figure)
-    if topomap_figure is not None:
-        figures.append(topomap_figure)
+    # A single representative per modality and plot type. Don't hide the
+    # selected specialist result just because a baseline PSD was also generated.
+    known = set()
+    for fig in all_figures:
+        if fig.kind not in {"timeseries", "psd", "topomap", "hrv", "fatigue", "connectivity", "causal", "tfr"}:
+            continue
+        modality = fig.metadata.get("modality") or rc.modality
+        envelope = bool(fig.metadata.get("envelope"))
+        erp = bool(fig.metadata.get("erp"))
+        key = (modality, fig.kind, envelope, erp)
+        if key in known or (fig.kind == "timeseries" and modality == "EEG"
+                            and not erp and any(f.kind == "wave" for f in figures)):
+            continue
+        known.add(key)
+        figures.append(fig)
     if models:
         try:
             if models[0].task == "regression" and rc.modality == "EMG":
@@ -1985,26 +2218,10 @@ def _intermediate_wave_figure(ctx: RunContext, rc: ReportContext) -> Figure | No
             event_text = "无事件"
         else:
             event_text = f"{event_count} 个事件"
-        stage_text = " / ".join(STAGES[item["capability"]] for item in chain)
-        ica_entry = next(
-            (item for item in chain if item.get("capability") == "artifact.ica"),
-            None,
-        )
-        ica_removed = (
-            len(
-                ((ica_entry or {}).get("components") or {}).get(
-                    "removed_components"
-                )
-                or []
-            )
-            if ica_entry is not None
-            else None
-        )
-        ica_text = (
-            f"；ICA 实际剔除 {ica_removed} 个成分"
-            if ica_removed is not None
-            else ""
-        )
+        stage_text = " / ".join(stage_label(item) for item in chain)
+        ica_text = ""
+        if any(item["capability"] == "artifact.ica" for item in chain):
+            ica_text = "；" + _ica_removed_sentence(chain).rstrip("。")
         paths = save_figure(fig, ctx.path("figures", f"fig2_wave_{signal_id}"))
         return Figure(
             paths["png"],
@@ -2502,8 +2719,11 @@ def _symbols_section(
         ["s", "时间单位", "秒"],
     ]
     units = str(rc.units if rc else "").strip()
-    if units:
+    if units and not fnirs_report.summaries(bundle):
         rows.append([units, "原始信号/谱功率单位", "按数据实际单位"])
+    if modality == "FNIRS":
+        rows = [["Hz", "采样率或频率", "1/s"], ["s", "时间单位", "秒"]]
+    rows.extend(fnirs_report.symbols(bundle))
     if modality == "EEG":
         rows = [["EEG", "脑电信号", "模态"]]
         if has_spectral:
@@ -2512,9 +2732,23 @@ def _symbols_section(
             rows.append(["ERP", "事件相关电位", units or "与原始信号同单位"])
         rows += [["COBIDAS MEEG", "脑电/脑磁研究报告规范", "合规清单"]]
     elif modality == "EMG":
-        rows = [["EMG", "表面肌电信号", "模态"], ["RMS", "均方根振幅", units or "原始单位"], ["MF", "中值频率", "Hz"]]
+        rows = [["EMG", "表面肌电信号", "模态"]]
+        used = {name for item in bundle.values() if isinstance(item, FeatureSet)
+                and item.metadata.get("source") == "feature.emg_basic" for name in item.metadata["metrics"]}
+        if rc and "feature.emg_fatigue" in rc.executed:
+            used.update({"rms", "median_frequency_hz"})
+        labels = {
+            "rms": ["RMS", "均方根振幅", units or "原始单位"],
+            "mav": ["MAV", "平均绝对值", units or "原始单位"],
+            "iemg": ["iEMG", "积分肌电", f"{units or '原始单位'}·s"],
+            "median_frequency_hz": ["MDF", "中值频率", "Hz"],
+            "mean_frequency_hz": ["MNF", "平均频率", "Hz"],
+        }
+        rows += [label for key, label in labels.items() if key in used]
     elif modality == "ECG":
-        rows = [["ECG", "心电图", "模态"], ["RR", "相邻 R 波间期", "s"], ["HRV", "心率变异性", "时域/频域"]]
+        rows = [["ECG", "心电图", "模态"], ["RR", "相邻 R 波间期", "ms"]]
+        if any(isinstance(v, FeatureSet) and "sdnn_ms" in v.feature_names for v in bundle.values()):
+            rows.append(["HRV", "心率变异性", "时域/频域"])
     if has_model:
         rows += [
             ["MAE", "平均绝对误差", "与目标同单位"],
@@ -2545,7 +2779,7 @@ def _symbols_section(
             ["PPV", "阳性预测值", "比例"],
             ["FPR", "假阳性率", "比例"],
         ]
-    if modality == "EMG":
+    if modality == "EMG" and rc and "feature.emg_fatigue" in rc.executed:
         rows.append(["Hz/s", "频率变化率", "Hz 每秒"])
     return ["### 表 | 符号与缩写", ""] + _table(["字母/符号", "对应参数或方法", "单位/说明"], rows) + [""]
 
@@ -2566,7 +2800,7 @@ def _quality_rows(bundle: dict[str, Any]) -> list[list[str]]:
                     "; ".join(value.flags) if value.flags else "无",
                 ]
             )
-    if len(rows) > 8:
+    if len(rows) > 8 and not fnirs_report.summaries(bundle):
         n = len(rows)
         modalities = ",".join(sorted({r[1] for r in rows}))
         channels = ",".join(sorted({r[2] for r in rows}))

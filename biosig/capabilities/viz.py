@@ -125,9 +125,18 @@ class TimeSeriesPlot(BaseCapability):
         ax.set_yticks([])
         ax.margins(x=0.01)
         fig.tight_layout()
-        return ModuleResult(
-            outputs={"figure": _save(ctx, fig, f"timeseries_{signal.signal_id}", "多通道时域波形", "timeseries")}
-        )
+        envelope = signal.metadata.get("transform") == "hilbert_envelope"
+        sid = signal.signal_id.removesuffix("_envelope") if envelope else signal.signal_id
+        contrast = signal.metadata.get("contrast") if "times" in signal.metadata else None
+        role = "Hilbert 包络" if envelope else "时域波形"
+        if contrast:
+            role = f"ERP 差异波（{contrast[0]} − {contrast[1]}）"
+        unit = _units(signal.units)
+        caption = f"{sid} · {role}（{n / signal.sfreq:g} 秒，{len(data)} 通道，{unit}）"
+        return ModuleResult(outputs={"figure": _save(
+            ctx, fig, f"timeseries_{signal.signal_id}", caption, "timeseries",
+            {"signal_ids": [sid], "modality": signal.modality, "envelope": envelope, "erp": bool(contrast)},
+        )})
 
 
 @register("viz.psd")
@@ -159,7 +168,9 @@ class PSDPlot(BaseCapability):
         method = "DPSS" if method_value.startswith("multitaper") else "Welch"
         channels = list(spectral.ch_names[: int(params.get("max_channels", 8))])
         max_freq = float(spectral.freqs[-1]) if len(spectral.freqs) else 60.0
-        display_max = min(60.0, max_freq)
+        modality = spectral.metadata.get("modality", "")
+        limit = spectral.metadata.get("band_hz", [20., 450.])[1] if modality == "EMG" else 60.
+        display_max = min(limit, max_freq)
         unit = _units(spectral.metadata.get("units"))
         fig, ax = plt.subplots(figsize=(7, 4))
         for i, ch in enumerate(channels):
@@ -190,6 +201,7 @@ class PSDPlot(BaseCapability):
                     {
                         "signal_ids": [signal_id],
                         "method": method,
+                        "modality": modality,
                         "channels": channels,
                         "display_range_hz": [0.0, display_max],
                         "spectral_range_hz": [0.0, max_freq],
@@ -510,17 +522,18 @@ class FatiguePlot(BaseCapability):
                 axes[0].plot(times, features.X[:, features.feature_names.index(name)], label=f"{channel} RMS", color=color, lw=1.2)
             if name.endswith("_median_frequency_hz"):
                 axes[1].plot(times, features.X[:, features.feature_names.index(name)], label=f"{channel} MF", color=color, lw=1.2)
-        axes[0].set_ylabel("RMS (uV)")
+        axes[0].set_ylabel(f"RMS ({_units(features.metadata.get('units'))})")
         axes[1].set_ylabel("Median frequency (Hz)")
         for ax in axes:
             ax.set_xlabel("Time (s)")
             ax.legend(fontsize=7)
-        task = features.metadata.get("task", "task")
+        task = features.metadata.get("task") or features.metadata.get("signal_id") or "EMG"
         title = params.get("title") or f"EMG fatigue — {task}"
         fig.suptitle(title)
         fig.tight_layout()
         fig_obj = _save(ctx, fig, f"fatigue_{features.metadata.get('signal_id', 'emg')}", f"EMG 疲劳趋势：{task}（RMS 与中值频率）", "fatigue")
-        fig_obj.metadata.update({"task": task, "signal_id": features.metadata.get("signal_id", "")})
+        fig_obj.metadata.update({"task": task, "signal_id": features.metadata.get("signal_id", ""),
+                                 "signal_ids": [features.metadata.get("signal_id", "")], "modality": "EMG"})
         return ModuleResult(outputs={"figure": fig_obj})
 
 
@@ -548,24 +561,29 @@ class HRVPlot(BaseCapability):
         times = np.asarray(features.metadata.get("rr_times_s", []), dtype=np.float64)
         freqs = np.asarray(features.metadata.get("psd_freqs", []), dtype=np.float64)
         power = np.asarray(features.metadata.get("psd_power", []), dtype=np.float64)
-        if len(rr) < 2:
-            raise SkipStep("HRV metadata has no RR series")
-        fig, axes = plt.subplots(1, 2, figsize=(10, 3.6))
-        axes[0].plot(times[: len(rr)], rr, marker="o", ms=2, lw=0.6)
+        if not len(rr) or len(rr) != len(times):
+            raise SkipStep("HRV metadata has no usable RR series")
+        spectrum = len(freqs) > 1 and len(freqs) == len(power)
+        fig, grid = plt.subplots(1, 2 if spectrum else 1, figsize=(10 if spectrum else 6, 3.6), squeeze=False)
+        axes = grid[0]
+        axes[0].plot(times, rr, marker="o", ms=2, lw=0.6)
         axes[0].set_xlabel("Time (s)")
         axes[0].set_ylabel("RR (ms)")
         axes[0].set_title("RR tachogram")
-        if len(freqs) and len(power):
-            axes[1].semilogy(freqs, power + 1e-12)
-            axes[1].axvspan(0.04, 0.15, color="tab:blue", alpha=0.15, label="LF")
-            axes[1].axvspan(0.15, 0.4, color="tab:orange", alpha=0.15, label="HF")
-            axes[1].set_xlim(0, 0.5)
+        if spectrum:
+            axes[1].plot(freqs, power)
+            for name, color, limits in (("lf", "tab:blue", [.04, .15]), ("hf", "tab:orange", [.15, .4])):
+                axes[1].axvspan(*features.metadata.get(name, limits), color=color, alpha=0.15, label=name.upper())
+            axes[1].set_xlim(0, max(.5, features.metadata.get("hf", [.15, .4])[1]))
             axes[1].set_xlabel("Frequency (Hz)")
             axes[1].set_ylabel("PSD (ms²/Hz)")
             axes[1].legend(fontsize=7)
-        fig.suptitle(params.get("title", "HRV"))
+        fig.suptitle(params.get("title", "HRV") if spectrum else "RR")
         fig.tight_layout()
-        return ModuleResult(outputs={"figure": _save(ctx, fig, "hrv", "心率变异性：RR 序列与功率谱", "hrv")})
+        sid = str(features.metadata.get("signal_id", ""))
+        caption = f"{sid} · RR 间期序列" + ("与心率变异性功率谱" if spectrum else "")
+        return ModuleResult(outputs={"figure": _save(ctx, fig, "hrv", caption, "hrv",
+                                                     {"signal_ids": [sid], "modality": "ECG"})})
 
 
 @register("viz.tfr")

@@ -7,8 +7,7 @@ background/arithmetic), one JSON request with ``multitaper`` and ``max_t``
 Example (from the repository root)::
 
     python examples/eeg_optional_paired_demo.py --out runs/paired-demo
-    python -m biosig run --request runs/paired-demo/request.json \
-        --out runs/paired-demo/run --require-complete
+    python examples/confirmed_run.py --request runs/paired-demo/request.json --out runs/paired-demo/run
 """
 
 from __future__ import annotations
@@ -25,9 +24,9 @@ SECONDS = 12.0
 EVENT_LABELS = ("background", "arithmetic")
 
 
-def _write_record(path: Path, subject: str, task: str, seed: int) -> None:
+def _write_record(path: Path, subject: str, task: str, seed: int, seconds: float = SECONDS) -> None:
     rng = np.random.default_rng(seed)
-    n_samples = int(round(SFREQ * SECONDS))
+    n_samples = int(round(SFREQ * seconds))
     times = np.arange(n_samples) / SFREQ
     data = rng.normal(scale=2.0, size=(len(CHANNELS), n_samples))
     # The two tasks differ in alpha/beta amplitude, but both contain a
@@ -109,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="replace generated files if the output directory is non-empty",
     )
+    parser.add_argument("--with-additions", action="store_true",
+                        help="also generate a shorter third pair and add.json for biosig extend")
+    parser.add_argument("--with-seed-data", action="store_true",
+                        help="generate an independent two-pair study plus a DPSS parameter change")
     args = parser.parse_args(argv)
     out = args.out.resolve()
     if out.exists() and any(out.iterdir()) and not args.force:
@@ -116,7 +119,10 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     records = []
-    for subject_index, subject in enumerate(("s01", "s02")):
+    subjects = ("s01", "s02", "s03") if args.with_additions else ("s01", "s02")
+    if args.with_seed_data:
+        subjects = ("s01", "s02", "s03", "s04")
+    for subject_index, subject in enumerate(subjects):
         for task_index, task in enumerate(EVENT_LABELS):
             filename = f"{subject}_{task}.npz"
             _write_record(
@@ -124,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                 subject,
                 task,
                 seed=3000 + subject_index * 10 + task_index,
+                seconds=10.0 if subject == "s03" else SECONDS,
             )
             records.append(
                 {
@@ -134,16 +141,23 @@ def main(argv: list[str] | None = None) -> int:
                     "metadata": {"subject_id": subject, "task": task},
                 }
             )
+    if args.with_seed_data:
+        (out / "new-data.json").write_text(json.dumps({"signals": records[4:]}, indent=2), encoding="utf-8")
+        (out / "changes.json").write_text(
+            json.dumps({"eeg_optional": {"multitaper": {"nw": 2.5, "k": 4}}}, indent=2), encoding="utf-8",
+        )
+    if args.with_additions:
+        (out / "add.json").write_text(
+            json.dumps({"signals": records[4:6]}, ensure_ascii=False, indent=2), encoding="utf-8",
+        )
+    records = records[:4]
     request_path = out / "request.json"
     request_path.write_text(
         json.dumps(_request(records), ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     print(f"generated {out}")
-    print(
-        "next: python -m biosig run --request "
-        f"{request_path} --out {out / 'run'} --require-complete"
-    )
+    print(f'next: python examples/confirmed_run.py --request "{request_path}" --out "{out / "run"}"')
     return 0
 
 

@@ -44,6 +44,19 @@ def _band(freqs: np.ndarray, psd: np.ndarray, lo: float, hi: float) -> np.ndarra
     return np.trapezoid(psd[..., mask], freqs[mask], axis=-1)
 
 
+def _relative_powers(freqs, bands, band_power):
+    """Normalize within the available integrated bands, separately per channel."""
+    supported = {
+        name: value for name, value in band_power.items()
+        if np.count_nonzero((freqs >= bands[name][0]) & (freqs < bands[name][1])) >= 2
+    }
+    if not supported:
+        return {}
+    total = np.sum(list(supported.values()), axis=0)
+    return {name: np.divide(power, total, out=np.full_like(total, np.nan), where=total > 0)
+            for name, power in supported.items()}
+
+
 @register("tf.welch")
 class WelchPSD(BaseCapability):
     spec = CapabilitySpec(
@@ -86,8 +99,11 @@ class WelchPSD(BaseCapability):
             ch_names=list(signal.ch_names),
             method="welch",
             band_power=band_power,
-            metadata={"nperseg": nperseg, "bands": {k: list(v) for k, v in bands.items()}, "signal_id": signal.signal_id, "units": signal.units},
+            metadata={"nperseg": nperseg, "bands": {k: list(v) for k, v in bands.items()},
+                      "signal_id": signal.signal_id, "units": signal.units, "modality": signal.modality},
         )
+        if signal.modality == "EEG":
+            result.metadata["relative_band_power"] = _relative_powers(freqs, bands, band_power)
         return ModuleResult(outputs={"spectral": result}, metrics={"nperseg": nperseg})
 
 

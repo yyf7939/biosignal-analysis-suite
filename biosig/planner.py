@@ -29,8 +29,10 @@ from .contracts import (
     StepSpec,
     jsonable,
 )
+from .formats import microvolt_factor
 from .intents import INTENT_MAP, Intent
 from .paired import is_paired_request
+from .selection import selection_for
 from .registry import CapabilityRegistry
 from .rules.engine import RuleEffectSet
 from .rules.store import RulesetSnapshot
@@ -111,7 +113,19 @@ class PlanBuilder:
         self.rationale: list[str] = []
         self.slots: dict[str, list[str]] = {}
         self.current_effects: RuleEffectSet = effects
+        self.envelope_steps: set[str] = set()
+        self.static_multitaper: dict | None = None
         self._counter = 0
+        self.selection: dict[str, Any] | None = None
+        self.signal_methods: dict[str, dict] = {}
+        self.route_steps: set[str] = set()
+        self.connection_methods: dict[str, str] = {}
+        self.line_settings: dict[str, tuple[str, float]] = {}
+        self.applied_methods: set[str] = set()
+
+    def requested(self, extra: str) -> bool:
+        # Legacy, pinned recipes reproduce their original bundled actions.
+        return self.selection is None or extra in self.selection["extras"]
 
     def allowed(self, capability: str) -> bool:
         if capability in self.current_effects.forbid:
@@ -131,6 +145,12 @@ class PlanBuilder:
         dedupe_key: str | None = None,
         rule_ids: Iterable[str] = (),
     ) -> str | None:
+        if capability == "tf.welch" and self.static_multitaper is not None:
+            capability = "tf.multitaper"
+            params = self.static_multitaper
+            rule_ids = _effect_rule_ids(self.current_effects, capability)
+            optional = True
+            reason = "显式选用 DPSS 静态谱，频带功率、绘图与配对分析共用同一谱"
         if not self.allowed(capability):
             return None
         if not self.registry.has(capability):
@@ -148,7 +168,11 @@ class PlanBuilder:
             {"cap": capability, "inputs": dict(inputs), "params": merged}, sort_keys=True, default=str
         )
         if key in self._by_dedupe:
-            return self._by_dedupe[key]
+            existing = self._by_id[self._by_dedupe[key]]
+            if self.selection is not None:
+                existing.optional = existing.optional and optional
+                existing.rule_ids = list(dict.fromkeys(existing.rule_ids + list(rule_ids)))
+            return existing.step_id
         self._counter += 1
         step_id = f"{_slug(self.request.request_id)}_{_slug(capability)}_{self._counter:02d}"
         step = StepSpec(
@@ -176,6 +200,11 @@ class PlanBuilder:
 
     def finalize(self) -> None:
         self._ensure_required()
+        for key, (field, hz) in self.line_settings.items():
+            step = self._by_id[key]
+            if step.params.get(field) != hz:
+                self.warnings.append(f"{key} 工频规则与记录声明冲突，使用 BIDS 声明的 {hz:g} Hz")
+                step.params[field] = hz
         self._validate_refs()
         self._validate_protected()
         self._topological()
@@ -277,10 +306,6 @@ def _effect_rule_ids(effects: RuleEffectSet, capability: str) -> list[str]:
     return rule_ids
 
 
-def _has_rule(effects: RuleEffectSet, capability: str) -> bool:
-    return any(item["capability"] == capability for item in effects.require)
-
-
 def _pick_channels(signal: Any, preferred: Iterable[str], n: int = 2) -> list[str]:
     selected = [c for c in preferred if c in signal.ch_names]
     if len(selected) < n:
@@ -297,6 +322,20 @@ def _pick_channels(signal: Any, preferred: Iterable[str], n: int = 2) -> list[st
 # ---------------------------------------------------------------------------
 
 
+def _declared_line_freq(signal: Any) -> float | None:
+    sidecar = signal.metadata.get("eeg_sidecar")
+    raw = sidecar.get("PowerLineFrequency") if isinstance(sidecar, dict) else None
+    try:
+        hz = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return hz if hz in (50., 60.) else None
+
+
+def _line_freq(signal: Any) -> float:
+    return _declared_line_freq(signal) or 50.0
+
+
 def _line_notch_freq(signal: Any) -> float | None:
     """Choose a line-noise notch that is safely below Nyquist.
 
@@ -304,10 +343,8 @@ def _line_notch_freq(signal: Any) -> float | None:
     invalid.  Skip the notch rather than failing the entire plan.
     """
     nyq = float(signal.sfreq) / 2.0
-    for freq in (50.0, 60.0):
-        if freq <= 0.85 * nyq:
-            return freq
-    return None
+    freq = _line_freq(signal)
+    return freq if freq <= 0.85 * nyq else None
 
 
 def add_eeg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str, str]:
@@ -317,12 +354,15 @@ def add_eeg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
     qc = b.add(
         "qc.signal_quality",
         {"signal": f"source:{sig_id}"},
-        {"line_freq": 50.0},
+        {"line_freq": _line_freq(signal)},
         reason="所有模态先做质量评估，质量报告决定伪迹策略与坏道处理",
         rule_ids=_effect_rule_ids(b.effects, "qc.signal_quality"),
     )
     if qc is None:
         raise PlanError("QC step is required")
+    declared = _declared_line_freq(signal)
+    if declared:
+        b.line_settings[qc] = ("line_freq", declared)
     last = qc
     band = b.add(
         "filter.bandpass",
@@ -333,15 +373,7 @@ def add_eeg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
     )
     if band:
         last = band
-    needs_notch = (
-        line_notch is not None
-        and (
-            _has_rule(b.effects, "filter.notch")
-            or float(decision.quality.get("line_noise_ratio", 0.0)) >= 0.05
-            or True  # a 50/60 Hz notch is cheap and safe for EEG; kept explicit in the plan
-        )
-    )
-    if needs_notch:
+    if line_notch is not None:
         notch = b.add(
             "filter.notch",
             {"signal": b.ref(last, "signal")},
@@ -350,6 +382,8 @@ def add_eeg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
             rule_ids=_effect_rule_ids(b.effects, "filter.notch"),
         )
         if notch:
+            if declared:
+                b.line_settings[notch] = ("freq", declared)
             last = notch
     ref = b.add(
         "preprocess.reference",
@@ -360,7 +394,9 @@ def add_eeg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
     )
     if ref:
         last = ref
-    use_ica = signal.n_channels >= 6 and "artifact.ica" not in b.effects.avoid
+    if {"iclabel", "asr"} & b.signal_methods.keys():
+        return last, qc
+    use_ica = signal.n_channels >= 6 and "artifact.ica" not in b.current_effects.avoid
     if use_ica:
         ica = b.add(
             "artifact.ica",
@@ -390,7 +426,7 @@ def add_emg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
     qc = b.add(
         "qc.signal_quality",
         {"signal": f"source:{sig_id}"},
-        {"line_freq": 50.0},
+        {"line_freq": _line_freq(signal)},
         reason="肌电先检查饱和、平线与工频噪声",
         rule_ids=_effect_rule_ids(b.effects, "qc.signal_quality"),
     )
@@ -425,7 +461,7 @@ def add_ecg_preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str,
     qc = b.add(
         "qc.signal_quality",
         {"signal": f"source:{sig_id}"},
-        {"line_freq": 50.0},
+        {"line_freq": _line_freq(signal)},
         reason="心电先检查导联脱落、饱和与基线漂移",
         rule_ids=_effect_rule_ids(b.effects, "qc.signal_quality"),
     )
@@ -462,6 +498,10 @@ def _preprocess(b: PlanBuilder, signal: Any, decision: Any) -> tuple[str, str]:
         return add_emg_preprocess(b, signal, decision)
     if signal.modality == "ECG":
         return add_ecg_preprocess(b, signal, decision)
+    if signal.modality == "FNIRS":
+        qc = b.add("qc.signal_quality", {"signal": f"source:{signal.signal_id}"},
+                   reason="光学信号质量检查，保留污染掩码和原始时间轴")
+        return qc, qc
     raise PlanError(f"no preprocessing template for modality {signal.modality}")
 
 
@@ -469,7 +509,7 @@ _OPTIONAL_EEG_KEYS = ("itpc", "dfa", "multitaper", "max_t")
 _OPTIONAL_EEG_ALIASES = {"dpss": "multitaper"}
 
 
-def _optional_eeg_configs(request: AnalysisRequest) -> dict[str, dict[str, Any]]:
+def _optional_eeg_configs(request: AnalysisRequest, *, recognize=False) -> dict[str, dict[str, Any]]:
     """Read the four explicit, opt-in EEG add-ons.
 
     Structure errors are planning/usage errors.  Valid structures whose data
@@ -477,6 +517,9 @@ def _optional_eeg_configs(request: AnalysisRequest) -> dict[str, dict[str, Any]]
     can record an explicit under-delivery instead of inventing a result.
     """
     raw = (request.metadata or {}).get("eeg_optional")
+    if recognize and (raw is None or isinstance(raw, Mapping)):
+        from .method_routes import requested_eeg
+        raw = requested_eeg(request, dict(raw or {}))
     if raw is None:
         return {}
     if not isinstance(raw, Mapping):
@@ -667,7 +710,7 @@ def _epoch_events(
         # amplitude, with a floor of 150 uV.  Peak-to-peak is the quantity the
         # epoch rejector uses, so this adapts to the recording rather than a
         # fixed 150 uV that rejects every epoch of a 64-channel EEG file.
-        channel_ptp = np.ptp(np.asarray(signal.data, dtype=float), axis=1)
+        channel_ptp = np.ptp(np.asarray(signal.data, dtype=float), axis=1) * microvolt_factor(signal.units)
         robust = 2.0 * float(np.nanmedian(channel_ptp)) if channel_ptp.size else 0.0
         reject_uv = max(150.0, round(robust, 1))
     epochs = b.add(
@@ -905,6 +948,12 @@ def _add_multitaper_steps(
         "eeg_optional.multitaper: replacing requested static tf.welch steps with "
         "tf.multitaper; downstream PSD/QC/report consumers reuse the same spectral port"
     )
+    if builder.selection is not None:
+        # Choose the estimator before registration so IDs, dedupe keys and rules agree.
+        builder.static_multitaper = params
+        if paired:
+            builder.warnings.append("配对 EEG 的 DPSS 功率谱共用相同窗长，具体值见执行参数。")
+        return
     source_map = _source_signal_map(builder)
     covered: set[str] = set()
     for step in builder.steps:
@@ -1118,7 +1167,7 @@ def _add_cohort_model(builder: PlanBuilder, request: AnalysisRequest) -> None:
     builder.output("cohort_model", model, "model")
 
 
-def _add_report_sink(b: PlanBuilder, signal_ids: list[str]) -> str | None:
+def _add_report_sink(b: PlanBuilder, signal_ids: list[str], *, optional_mode: bool) -> str | None:
     """Collect all terminal result ports into a bundle and export one report."""
     terminal_kinds = {
         "figure",
@@ -1139,14 +1188,48 @@ def _add_report_sink(b: PlanBuilder, signal_ids: list[str]) -> str | None:
         "compliance",
     }
     refs: dict[str, str] = {}
-    optional_mode = bool((b.request.metadata or {}).get("eeg_optional"))
+    optical_qc = {s.inputs["signal"].rsplit(".", 1)[0] for s in b.steps
+                  if s.capability == "feature.fnirs_basic"}
     for step in b.steps:
+        if step.capability == "ml.external_input":
+            continue
+        if step.step_id in b.route_steps:
+            for ref in b.outputs.values():
+                if ref.startswith(step.step_id + "."):
+                    refs[ref.replace(".", "_")] = ref
+        if step.capability.startswith("fnirs."):
+            refs[f"{step.step_id}_result"] = f"{step.step_id}.result"
+            continue
+        if step.step_id in optical_qc or step.capability == "feature.fnirs_basic":
+            ports = ("signal", "report") if step.step_id in optical_qc else ("signal", "summary", "od")
+            for port in ports:
+                refs[f"{step.step_id}_{port}"] = f"{step.step_id}.{port}"
+            continue
         spec = b.registry.spec(step.capability)
         if spec.stage in {"qc", "viz", "stats", "ml", "dl", "timefreq", "causal", "feature", "source", "explain"}:
             for port, port_spec in spec.output_ports.items():
+                if step.capability == "feature.emg_basic":
+                    metrics = set(step.params.get("metrics", ("rms", "mav", "iemg", "mdf", "mnf", "psd")))
+                    if ((port == "features" and metrics - {"psd"})
+                            or (port == "spectral" and metrics & {"mdf", "mnf", "psd"})):
+                        refs[f"{step.step_id}_{port}"] = f"{step.step_id}.{port}"
+                    continue
                 if optional_mode and not port_spec.required:
                     continue
-                if port_spec.kind in terminal_kinds or (
+                if b.selection is not None and (
+                    (step.capability == "tf.hilbert" and port == "tfr")
+                    or (step.capability == "ml.train_eval" and port == "figure"
+                        and step.params.get("mode") != "compare")
+                ):
+                    continue
+                if b.selection is not None and (
+                    (step.capability in {"feature.eeg_basic", "feature.hrv", "feature.emg_fatigue", "feature.emg_onset"}
+                     and port == "features") or (step.capability == "tf.hilbert"
+                     and not step.params.get("normalize", False) and port == "signal"
+                     and step.step_id in b.envelope_steps)
+                ):
+                    refs[f"{step.step_id}_{port}"] = f"{step.step_id}.{port}"
+                elif port_spec.kind in terminal_kinds or (
                     step.capability in {"tf.itpc", "feature.dfa"}
                     and port_spec.kind == "bundle"
                 ):
@@ -1216,22 +1299,28 @@ def build_eeg_connectivity(b: BuildContext, last: str) -> None:
     epochs = _epoch_fixed(b.builder, signal, last, window_s=2.0)
     if not epochs:
         return
-    conn = b.builder.add(
-        "feature.connectivity",
-        {"epochs": b.builder.ref(epochs, "epochs")},
-        {"method": "wpli", "band": [8.0, 13.0]},
-        reason="用 wPLI 估计 alpha 频段功能连接，对容积传导更稳健",
-        rule_ids=_effect_rule_ids(b.effects, "feature.connectivity"),
-    )
-    if conn:
-        b.builder.add(
-            "viz.connectivity",
-            {"connectivity": b.builder.ref(conn, "connectivity")},
-            {"title": "Alpha 频段 wPLI 连接矩阵"},
-            reason="展示连接矩阵与网络强度",
-            rule_ids=_effect_rule_ids(b.effects, "viz.connectivity"),
+    methods = [name for name in ("wpli", "plv", "coherence")
+               if b.builder.selection is not None and b.builder.requested(name)] or ["wpli"]
+    for method in methods:
+        conn = b.builder.add(
+            "feature.connectivity",
+            {"epochs": b.builder.ref(epochs, "epochs")},
+            {"method": method, "band": [8.0, 13.0]},
+            reason=f"用 {method} 估计 alpha 频段功能连接",
+            rule_ids=_effect_rule_ids(b.effects, "feature.connectivity"),
         )
-        b.builder.output(f"{signal.signal_id}.connectivity", conn, "connectivity")
+        if conn:
+            if b.builder.selection is not None:
+                if b.builder.connection_methods.setdefault(conn, method) != method:
+                    raise PlanError("规则把不同连接方法合并为同一步，请核对连接规则")
+            b.builder.add(
+                "viz.connectivity",
+                {"connectivity": b.builder.ref(conn, "connectivity")},
+                {"title": f"Alpha 频段 {method} 连接矩阵"},
+                reason="展示连接矩阵与网络强度",
+                rule_ids=_effect_rule_ids(b.effects, "viz.connectivity"),
+            )
+            b.builder.output(f"{signal.signal_id}.connectivity" + (f".{method}" if len(methods) > 1 else ""), conn, "connectivity")
 
 
 def build_eeg_causal(b: BuildContext, last: str) -> None:
@@ -1269,59 +1358,61 @@ def build_eeg_motor_execution(b: BuildContext, last: str) -> None:
 
 def build_eeg_motor_imagery(b: BuildContext, last: str) -> None:
     signal = b.signal
-    # A PSD view is cheap and gives the report a frequency-domain anchor before
-    # the supervised branch; it also exercises the time-frequency module.
-    psd = b.builder.add(
-        "tf.welch",
-        {"signal": b.builder.ref(last, "signal")},
-        {"nperseg": min(1024, max(128, signal.n_samples // 8)), "window": "hann"},
-        reason="运动想象分析同时保留 PSD 概览，便于检查 alpha/mu 节律与工频残余",
-        rule_ids=_effect_rule_ids(b.effects, "tf.welch"),
-    )
-    if psd:
-        b.builder.add(
-            "viz.psd",
-            {"spectral": b.builder.ref(psd, "spectral")},
-            {"max_channels": 8, "name": signal.signal_id},
-            reason="展示各通道 PSD",
-            rule_ids=_effect_rule_ids(b.effects, "viz.psd"),
+    if b.builder.selection is None:
+        # A PSD view is cheap and gives the report a frequency-domain anchor before
+        # the supervised branch; it also exercises the time-frequency module.
+        psd = b.builder.add(
+            "tf.welch",
+            {"signal": b.builder.ref(last, "signal")},
+            {"nperseg": min(1024, max(128, signal.n_samples // 8)), "window": "hann"},
+            reason="运动想象分析同时保留 PSD 概览，便于检查 alpha/mu 节律与工频残余",
+            rule_ids=_effect_rule_ids(b.effects, "tf.welch"),
         )
-        b.builder.add(
-            "feature.fooof",
-            {"spectral": b.builder.ref(psd, "spectral")},
-            {"freq_range": [1.0, min(45.0, signal.sfreq / 2)], "peak_threshold": 0.1},
-            reason="分离 1/f 非周期成分与 alpha/mu 峰值",
-            rule_ids=_effect_rule_ids(b.effects, "feature.fooof"),
-        )
-        b.builder.output(f"{signal.signal_id}.spectral", psd, "spectral")
+        if psd:
+            b.builder.add(
+                "viz.psd",
+                {"spectral": b.builder.ref(psd, "spectral")},
+                {"max_channels": 8, "name": signal.signal_id},
+                reason="展示各通道 PSD",
+                rule_ids=_effect_rule_ids(b.effects, "viz.psd"),
+            )
+            b.builder.add(
+                "feature.fooof",
+                {"spectral": b.builder.ref(psd, "spectral")},
+                {"freq_range": [1.0, min(45.0, signal.sfreq / 2)], "peak_threshold": 0.1},
+                reason="分离 1/f 非周期成分与 alpha/mu 峰值",
+                rule_ids=_effect_rule_ids(b.effects, "feature.fooof"),
+            )
+            b.builder.output(f"{signal.signal_id}.spectral", psd, "spectral")
     epochs = _epoch_events(b.builder, signal, last, b.intent)
     if not epochs:
         return
     features, _ = _add_eeg_features(b.builder, epochs, signal)
     if not features:
         return
-    reduce_step = b.builder.add(
-        "reduce.pca",
-        {"features": b.builder.ref(features, "features")},
-        {"n_components": 2, "whiten": False, "for_visualization": True},
-        reason="仅用于无监督可视化；监督降维必须在交叉验证内部完成，避免泄漏",
-        optional=True,
-        rule_ids=_effect_rule_ids(b.effects, "reduce.pca"),
-    )
-    if reduce_step:
-        b.builder.add(
-            "viz.feature_scatter",
-            {"features": b.builder.ref(reduce_step, "features")},
-            {"title": "PCA 特征空间"},
-            reason="展示类别在二维特征空间中的可分性",
+    if b.builder.requested("pca"):
+        reduce_step = b.builder.add(
+            "reduce.pca",
+            {"features": b.builder.ref(features, "features")},
+            {"n_components": 2, "whiten": False, "for_visualization": True},
+            reason="仅用于无监督可视化；监督降维必须在交叉验证内部完成，避免泄漏",
             optional=True,
+            rule_ids=_effect_rule_ids(b.effects, "reduce.pca"),
         )
+        if reduce_step:
+            b.builder.add(
+                "viz.feature_scatter",
+                {"features": b.builder.ref(reduce_step, "features")},
+                {"title": "PCA 特征空间"},
+                reason="展示类别在二维特征空间中的可分性",
+                optional=True,
+            )
     ml = b.builder.add(
         "ml.train_eval",
         {"features": b.builder.ref(features, "features")},
         {
             "task": "auto",
-            "mode": "compare",
+            "mode": "single" if b.builder.selection is not None else "compare",
             "model": "logreg",
             "cv": 5,
             "dim_reduction": "pca",
@@ -1340,76 +1431,82 @@ def build_eeg_motor_imagery(b: BuildContext, last: str) -> None:
             reason="展示分类错误结构",
             rule_ids=_effect_rule_ids(b.effects, "viz.confusion"),
         )
-        b.builder.add(
-            "viz.feature_importance",
-            {"model": b.builder.ref(ml, "model")},
-            {"top_n": 15},
-            reason="展示对分类贡献最大的特征",
-            optional=True,
-            rule_ids=_effect_rule_ids(b.effects, "viz.feature_importance"),
-        )
-        b.builder.add(
-            "explain.attribution",
-            {"features": b.builder.ref(features, "features"), "model": b.builder.ref(ml, "model")},
-            {"n_repeats": 3, "random_state": b.request.seed},
-            reason="对已保存模型做置换归因，输出均值/稳定性，进入报告解释章节",
-            optional=True,
-            rule_ids=_effect_rule_ids(b.effects, "explain.attribution"),
-        )
-        b.builder.add(
-            "viz.calibration",
-            {"model": b.builder.ref(ml, "model")},
-            {"n_bins": 8},
-            reason="概率校准可靠性曲线；用于 TRIPOD 校准项",
-            optional=True,
-            rule_ids=_effect_rule_ids(b.effects, "viz.calibration"),
-        )
+        if b.builder.requested("explain"):
+            b.builder.add(
+                "viz.feature_importance",
+                {"model": b.builder.ref(ml, "model")},
+                {"top_n": 15},
+                reason="展示对分类贡献最大的特征",
+                optional=True,
+                rule_ids=_effect_rule_ids(b.effects, "viz.feature_importance"),
+            )
+            b.builder.add(
+                "explain.attribution",
+                {"features": b.builder.ref(features, "features"), "model": b.builder.ref(ml, "model")},
+                {"n_repeats": 3, "random_state": b.request.seed},
+                reason="对已保存模型做置换归因，输出均值/稳定性，进入报告解释章节",
+                optional=True,
+                rule_ids=_effect_rule_ids(b.effects, "explain.attribution"),
+            )
+        if b.builder.requested("calibration"):
+            b.builder.add(
+                "viz.calibration",
+                {"model": b.builder.ref(ml, "model")},
+                {"n_bins": 8},
+                reason="概率校准可靠性曲线；用于 TRIPOD 校准项",
+                optional=True,
+                rule_ids=_effect_rule_ids(b.effects, "viz.calibration"),
+            )
         b.builder.output(f"{signal.signal_id}.model", ml, "model")
-    spatial = b.builder.add(
-        "ml.spatial_eval",
-        {"epochs": b.builder.ref(epochs, "epochs")},
-        {"method": "csp", "n_components": 4, "cv": 5, "classifier": "logreg", "random_state": b.request.seed},
-        reason="在每折训练集内拟合 CSP，避免空间滤波泄漏",
-        optional=True,
-        rule_ids=_effect_rule_ids(b.effects, "ml.spatial_eval"),
-    )
-    if spatial:
-        b.builder.output(f"{signal.signal_id}.csp_model", spatial, "model")
-    dl_cnn = b.builder.add(
-        "dl.cnn",
-        {"epochs": b.builder.ref(epochs, "epochs")},
-        {"n_times": 128, "n_filters": 8, "kernel": 9, "epochs": 15, "lr": 0.01, "cv": 5, "random_state": b.request.seed},
-        reason="原始波形 1D CNN 基线；与手工特征模型互为对照",
-        optional=True,
-        rule_ids=_effect_rule_ids(b.effects, "dl.cnn"),
-    )
-    if dl_cnn:
-        b.builder.output(f"{signal.signal_id}.cnn_model", dl_cnn, "model")
-    dl = b.builder.add(
-        "dl.train_eval",
-        {"features": b.builder.ref(features, "features")},
-        {
-            "backend": "mlp_sklearn",
-            "hidden_layer_sizes": [64, 32],
-            "cv": 5,
-            "max_iter": 800,
-            "random_state": b.request.seed,
-        },
-        reason="用神经网络基线复核线性模型；深度学习适配器遵循同一 CV 契约",
-        optional=True,
-        rule_ids=_effect_rule_ids(b.effects, "dl.train_eval"),
-    )
-    if dl:
-        b.builder.output(f"{signal.signal_id}.dl_model", dl, "model")
-    stats = b.builder.add(
-        "stats.permutation_test",
-        {"features": b.builder.ref(features, "features")},
-        {"n_permutations": 500, "correction": "fdr_bh", "paired": False, "seed": b.request.seed},
-        reason="对每个特征做置换检验并做 FDR 校正，避免只报告分类精度",
-        rule_ids=_effect_rule_ids(b.effects, "stats.permutation_test"),
-    )
-    if stats:
-        b.builder.output(f"{signal.signal_id}.stats", stats, "stats")
+    if b.builder.requested("csp"):
+        spatial = b.builder.add(
+            "ml.spatial_eval",
+            {"epochs": b.builder.ref(epochs, "epochs")},
+            {"method": "csp", "n_components": 4, "cv": 5, "classifier": "logreg", "random_state": b.request.seed},
+            reason="在每折训练集内拟合 CSP，避免空间滤波泄漏",
+            optional=True,
+            rule_ids=_effect_rule_ids(b.effects, "ml.spatial_eval"),
+        )
+        if spatial:
+            b.builder.output(f"{signal.signal_id}.csp_model", spatial, "model")
+    if b.builder.requested("cnn"):
+        dl_cnn = b.builder.add(
+            "dl.cnn",
+            {"epochs": b.builder.ref(epochs, "epochs")},
+            {"n_times": 128, "n_filters": 8, "kernel": 9, "epochs": 15, "lr": 0.01, "cv": 5, "random_state": b.request.seed},
+            reason="原始波形 1D CNN 基线；与手工特征模型互为对照",
+            optional=True,
+            rule_ids=_effect_rule_ids(b.effects, "dl.cnn"),
+        )
+        if dl_cnn:
+            b.builder.output(f"{signal.signal_id}.cnn_model", dl_cnn, "model")
+    if b.builder.requested("dl"):
+        dl = b.builder.add(
+            "dl.train_eval",
+            {"features": b.builder.ref(features, "features")},
+            {
+                "backend": "mlp_sklearn",
+                "hidden_layer_sizes": [64, 32],
+                "cv": 5,
+                "max_iter": 800,
+                "random_state": b.request.seed,
+            },
+            reason="用神经网络基线复核线性模型；深度学习适配器遵循同一 CV 契约",
+            optional=True,
+            rule_ids=_effect_rule_ids(b.effects, "dl.train_eval"),
+        )
+        if dl:
+            b.builder.output(f"{signal.signal_id}.dl_model", dl, "model")
+    if b.builder.requested("permutation"):
+        stats = b.builder.add(
+            "stats.permutation_test",
+            {"features": b.builder.ref(features, "features")},
+            {"n_permutations": 500, "correction": "fdr_bh", "paired": False, "seed": b.request.seed},
+            reason="对每个特征做置换检验并做 FDR 校正，避免只报告分类精度",
+            rule_ids=_effect_rule_ids(b.effects, "stats.permutation_test"),
+        )
+        if stats:
+            b.builder.output(f"{signal.signal_id}.stats", stats, "stats")
 
 
 def build_eeg_time_frequency(b: BuildContext, last: str) -> None:
@@ -1440,10 +1537,16 @@ def build_eeg_erp(b: BuildContext, last: str) -> None:
     epochs = _epoch_events(b.builder, signal, last, b.intent)
     if not epochs:
         return
+    label_map = b.builder._by_id[epochs].params.get("label_map", {})
+    labels = sorted({str(label_map.get(str(e.label), e.label)) for e in signal.events})
+    params = {"window": [0.0, 0.8]}
+    if len(labels) >= 2:
+        params["contrast"] = (["1", "0"] if {"0", "1"} <= set(labels)
+                              else [labels[-1], labels[0]])
     erp = b.builder.add(
         "feature.erp",
         {"epochs": b.builder.ref(epochs, "epochs")},
-        {"window": [0.0, 0.8], "contrast": [1, 0]},
+        params,
         reason="按标签平均得到 ERP 及差异波",
         rule_ids=_effect_rule_ids(b.effects, "feature.erp"),
     )
@@ -1455,23 +1558,25 @@ def build_eeg_erp(b: BuildContext, last: str) -> None:
             reason="展示 ERP 差异波",
             rule_ids=_effect_rule_ids(b.effects, "viz.timeseries"),
         )
-        stats = b.builder.add(
-            "stats.permutation_test",
-            {"features": b.builder.ref(erp, "features")},
-            {"n_permutations": 500, "correction": "fdr_bh", "paired": False, "seed": b.request.seed},
-            reason="对 ERP 窗口均值做置换检验",
-            rule_ids=_effect_rule_ids(b.effects, "stats.permutation_test"),
-        )
-        if stats:
-            b.builder.output(f"{signal.signal_id}.stats", stats, "stats")
-        b.builder.add(
-            "feature.erp_components",
-            {"epochs": b.builder.ref(epochs, "epochs")},
-            {"components": {"N1": [-0.1, 0.2], "P300": [0.25, 0.6]}, "woody": False},
-            reason="提取 N1/P300 峰值/潜伏期/均值，补充窗口均值之外的成分信息",
-            optional=True,
-            rule_ids=_effect_rule_ids(b.effects, "feature.erp_components"),
-        )
+        if b.builder.requested("permutation"):
+            stats = b.builder.add(
+                "stats.permutation_test",
+                {"features": b.builder.ref(erp, "features")},
+                {"n_permutations": 500, "correction": "fdr_bh", "paired": False, "seed": b.request.seed},
+                reason="对 ERP 窗口均值做置换检验",
+                rule_ids=_effect_rule_ids(b.effects, "stats.permutation_test"),
+            )
+            if stats:
+                b.builder.output(f"{signal.signal_id}.stats", stats, "stats")
+        if b.builder.requested("erp_components"):
+            b.builder.add(
+                "feature.erp_components",
+                {"epochs": b.builder.ref(epochs, "epochs")},
+                {"components": {"N1": [-0.1, 0.2], "P300": [0.25, 0.6]}, "woody": False},
+                reason="提取 N1/P300 峰值/潜伏期/均值，补充窗口均值之外的成分信息",
+                optional=True,
+                rule_ids=_effect_rule_ids(b.effects, "feature.erp_components"),
+            )
 
 
 def build_eeg_qc(b: BuildContext, last: str) -> None:
@@ -1605,13 +1710,15 @@ def build_emg_fatigue(b: BuildContext, last: str) -> None:
     )
     if not features:
         return
-    stats = b.builder.add(
-        "stats.trend",
-        {"features": b.builder.ref(features, "features")},
-        {"metric": f"{target_channel}_median_frequency_hz", "n_permutations": 500, "seed": b.request.seed},
-        reason=f"检验主动肌 {target_channel} 的中值频率随时间的下降趋势，而不是只看首末差值",
-        rule_ids=_effect_rule_ids(b.effects, "stats.trend"),
-    )
+    stats = None
+    if b.builder.requested("trend"):
+        stats = b.builder.add(
+            "stats.trend",
+            {"features": b.builder.ref(features, "features")},
+            {"metric": f"{target_channel}_median_frequency_hz", "n_permutations": 500, "seed": b.request.seed},
+            reason=f"检验主动肌 {target_channel} 的中值频率随时间的下降趋势，而不是只看首末差值",
+            rule_ids=_effect_rule_ids(b.effects, "stats.trend"),
+        )
     b.builder.add(
         "viz.fatigue",
         {"features": b.builder.ref(features, "features")},
@@ -1654,6 +1761,7 @@ def build_emg_activation(b: BuildContext, last: str) -> None:
         reason="展示包络与激活时段",
         rule_ids=_effect_rule_ids(b.effects, "viz.timeseries"),
     )
+    b.builder.envelope_steps.add(env)
     b.builder.output(f"{signal.signal_id}.envelope", env, "signal")
 
 
@@ -1694,7 +1802,7 @@ def build_emg_gesture(b: BuildContext, last: str) -> None:
     ml = b.builder.add(
         "ml.train_eval",
         {"features": b.builder.ref(features, "features")},
-        {"task": "auto", "mode": "compare", "model": "svm", "cv": 5, "scale": True, "random_state": b.request.seed},
+        {"task": "auto", "mode": "single" if b.builder.selection is not None else "compare", "model": "svm", "cv": 5, "scale": True, "random_state": b.request.seed},
         reason="交叉验证手势分类",
         rule_ids=_effect_rule_ids(b.effects, "ml.train_eval"),
     )
@@ -1727,34 +1835,37 @@ def build_emg_qc(b: BuildContext, last: str) -> None:
     )
 
 
-def build_ecg_hrv(b: BuildContext, last: str) -> None:
+def build_ecg_hrv(b: BuildContext, last: str, *, heart_only: bool = False) -> None:
     signal = b.signal
     features = b.builder.add(
         "feature.hrv",
         {"signal": b.builder.ref(last, "signal")},
         {
-            "fs_interp": 4.0,
-            "lf": [0.04, 0.15],
-            "hf": [0.15, 0.4],
+            **({"heart_only": True} if heart_only else
+               {"fs_interp": 4.0, "lf": [0.04, 0.15], "hf": [0.15, 0.4]}),
             "remove_ectopic": True,
+            **({"basic": True, "r_detector": "adaptive_qrs"} if b.builder.selection is not None else {}),
         },
-        reason="R 峰检测 -> RR 校正 -> 时域/频域 HRV 指标",
+        reason="R 峰检测、RR 校正与平均心率" if heart_only else "R 峰检测 -> RR 校正 -> 时域/频域 HRV 指标",
         rule_ids=_effect_rule_ids(b.effects, "feature.hrv"),
     )
     if not features:
         return
-    stats = b.builder.add(
-        "stats.describe",
-        {"features": b.builder.ref(features, "features")},
-        {"metrics": ["mean_nn_ms", "sdnn_ms", "rmssd_ms", "pnn50", "lf_hf_ratio"]},
-        reason="汇总 HRV 指标及置信区间",
-        rule_ids=_effect_rule_ids(b.effects, "stats.describe"),
-    )
+    stats = None
+    if b.builder.requested("describe"):
+        stats = b.builder.add(
+            "stats.describe",
+            {"features": b.builder.ref(features, "features")},
+            {"metrics": (["mean_hr_bpm", "mean_nn_ms"] if heart_only else
+                         ["mean_nn_ms", "sdnn_ms", "rmssd_ms", "pnn50", "lf_hf_ratio"])},
+            reason="汇总 HRV 指标及置信区间",
+            rule_ids=_effect_rule_ids(b.effects, "stats.describe"),
+        )
     b.builder.add(
         "viz.hrv",
         {"features": b.builder.ref(features, "features")},
-        {"title": "HRV：RR 间期与功率谱"},
-        reason="展示 RR 序列与 LF/HF 频谱",
+        {"title": "RR 间期" if heart_only else "HRV：RR 间期与功率谱"},
+        reason="展示 RR 序列" if heart_only else "展示 RR 序列与 LF/HF 频谱",
         rule_ids=_effect_rule_ids(b.effects, "viz.hrv"),
     )
     if stats:
@@ -1817,7 +1928,7 @@ def build_ecg_arrhythmia(b: BuildContext, last: str) -> None:
     ml = b.builder.add(
         "ml.train_eval",
         {"features": b.builder.ref(features, "features")},
-        {"task": "auto", "mode": "compare", "model": "rf", "cv": 5, "scale": True, "random_state": b.request.seed},
+        {"task": "auto", "mode": "single" if b.builder.selection is not None else "compare", "model": "rf", "cv": 5, "scale": True, "random_state": b.request.seed},
         reason="交叉验证心律失常检测",
         optional=True,
         rule_ids=_effect_rule_ids(b.effects, "ml.train_eval"),
@@ -1843,6 +1954,56 @@ def build_ecg_qc(b: BuildContext, last: str) -> None:
         optional=True,
         rule_ids=_effect_rule_ids(b.effects, "feature.hrv"),
     )
+
+
+def _basic_branch(b: BuildContext, last: str, selected: set[str], configs: dict) -> None:
+    """Build one per-record baseline, or just explicitly selected basic components."""
+    builder, signal = b.builder, b.signal
+    full = not builder.selection["only"] or b.intent.intent_id in selected
+    wanted = builder.requested
+    source = {"signal": builder.ref(last, "signal")}
+    sid = signal.signal_id
+    if full:
+        builder.rationale.append(f"{sid}/{b.intent.intent_id}: {b.intent.title}")
+        builder.add("viz.timeseries", source,
+                    {"max_channels": {"EEG": 8, "EMG": 4, "ECG": 3}[signal.modality],
+                     "duration_s": 20.0},
+                    reason="展示处理后波形，复核信号质量")
+    if signal.modality == "EEG":
+        if full or wanted("amplitude"):
+            builder.add("feature.eeg_basic", source, reason="逐通道描述脑电时域幅度")
+        paired = is_paired_request(b.request)
+        if full or wanted("spatial"):
+            build_eeg_resting(b, last)
+        elif ("eeg.resting_power" in selected or wanted("psd") or paired or "max_t" in configs or "multitaper" in configs):
+            spec = builder.add("tf.welch", source,
+                               {"nperseg": min(1024, max(128, signal.n_samples // 8)), "window": "hann"},
+                               reason="为指定静态谱或配对分析提供频带功率")
+            if spec and ("eeg.resting_power" in selected or wanted("psd")):
+                builder.add("viz.psd", {"spectral": builder.ref(spec, "spectral")},
+                            {"max_channels": 8, "logx": False, "name": sid}, reason="展示指定频谱")
+    elif signal.modality == "EMG":
+        metrics = [k for k in ("rms", "mav", "iemg", "mdf", "mnf", "psd") if wanted(k)]
+        if not full and wanted("amplitude") and not set(metrics) & {"rms", "mav", "iemg"}:
+            metrics.extend(["rms", "mav", "iemg"])
+        if full or metrics:
+            params = {} if full else {"metrics": metrics}
+            features = builder.add("feature.emg_basic", source, params,
+                                   reason="逐通道计算肌电基础指标" if full else "按要求计算 " + "、".join(metrics))
+            if features and (full or wanted("psd")):
+                builder.add("viz.psd", {"spectral": builder.ref(features, "spectral")},
+                            {"max_channels": 4, "name": sid}, reason="肌电功率谱概览")
+        if full or wanted("envelope"):
+            env = builder.add("tf.hilbert", source, {"smooth_s": 0.05, "normalize": False},
+                              reason="肌电幅度包络概览")
+            if env:
+                builder.envelope_steps.add(env)
+                builder.output(f"{sid}.envelope", env, "signal")
+                builder.add("viz.timeseries", {"signal": builder.ref(env, "signal")},
+                            {"max_channels": 4, "title": "EMG envelope"}, reason="展示肌电包络")
+    elif (signal.modality == "ECG" and "nonlinear_hrv" not in builder.signal_methods
+          and (full or "ecg.hrv" in selected or wanted("heart"))):
+        build_ecg_hrv(b, last, heart_only=not full and "ecg.hrv" not in selected)
 
 
 def build_generic(b: BuildContext, last: str) -> None:
@@ -1899,57 +2060,136 @@ class MethodSelector:
         identification: IdentificationResult,
         intents: IntentResolution,
         signals_by_id: dict[str, Any],
+        *, protocol: dict | None = None,
     ) -> AnalysisPlan:
-        # Rule route hints extend intents as *candidates*; the selector still owns
-        # template choice and the final DAG.
-        expanded = self._apply_route_hints(intents)
+        optical = [s for s in signals_by_id.values() if s.modality == "FNIRS"]
+        from . import method_routes
+        try:
+            scope = selection_for(request, protocol, optical=bool(optical))
+            signal_methods = method_routes.resolve(
+                request, {s.modality for s in signals_by_id.values()}, replay=protocol is not None)
+        except ValueError as exc:
+            raise PlanError(str(exc)) from exc
+        advanced = {}
+        if optical:
+            from .fnirs_scope import optical_selection, parameters, specialist_scope
+            if scope is None or (protocol and "fnirs" not in scope):
+                raise PlanError("该种子缺少光学分析范围，请重新预览 fNIRS 方案")
+            try:
+                from .fnirs_options import resolve
+                from .capabilities.fnirs_advanced import validate_options
+                exclusive = len(optical) == len(signals_by_id)
+                advanced = resolve(request, exclusive, replay=protocol is not None)
+                validate_options(advanced)
+                if not protocol:
+                    scope["fnirs"] = optical_selection(request, scope["only"], exclusive, advanced)
+                elif scope["only"] and bool(advanced) != bool(protocol["protocol"]["config"].get("fnirs_advanced")):
+                    raise ValueError("仅执行指定项目的种子切换基础与进阶范围时，请另建计划")
+                elif scope["only"] and advanced:
+                    layer = specialist_scope(advanced, scope["fnirs"].get("requested", []))
+                    if layer:
+                        scope = {**scope, "fnirs": {**scope["fnirs"], "scope": layer}}
+                optical_params = parameters(request, scope["fnirs"], optical)
+            except ValueError as exc:
+                raise PlanError(str(exc)) from exc
+        elif ("fnirs" in request.metadata or request.metadata.get("fnirs_advanced")
+              or any(str(h).lower().startswith("fnirs.") for h in request.intent_hints)):
+            raise PlanError("未识别到 FNIRS 记录，请核对测量类型和文件格式")
+        # A route suggestion can be reviewed but cannot authorize a specialist branch.
+        expanded = self._apply_route_hints(intents) if scope is None else intents
+        if scope is not None:
+            authorized = []
+            for match in expanded.matches:
+                if (match.intent_id in {"eeg.motor_execution", "eeg.motor_imagery"}
+                        and match.source == "goal"
+                        and not set(scope["extras"]) & {"classification", "dl", "cnn", "csp"}):
+                    continue
+                authorized.append(match)
+            for modality in sorted({s.modality for s in signals_by_id.values()}):
+                if not any(m.modality == modality for m in authorized):
+                    authorized.append(IntentMatch("generic.explore", modality, 0.1, source="fallback"))
+            expanded = IntentResolution(authorized, expanded.unmatched_goal, expanded.notes)
+        if optical:
+            retained = [m for m in expanded.matches if m.modality != "FNIRS" or m.intent_id == "fnirs.basic"]
+            if not any(m.modality == "FNIRS" for m in retained):
+                retained.append(IntentMatch("fnirs.basic", "FNIRS", 0.1, source="fallback"))
+            retained.extend(IntentMatch("fnirs." + k, "FNIRS", 5.0, source="explicit") for k in advanced)
+            expanded = IntentResolution(retained, expanded.unmatched_goal, expanded.notes)
         effects = self._combined_effects()
         builder = PlanBuilder(request, self.registry, effects, self.ruleset)
-        optional_configs = _optional_eeg_configs(request)
+        builder.selection = scope
+        builder.signal_methods = signal_methods
+        if builder.signal_methods and scope is None:
+            raise PlanError("旧版种子没有显式分析范围，请新建专项计划")
+        if {"scale", "resample"} & builder.signal_methods.keys() and (
+                any(m.intent_id != "generic.explore" and not m.intent_id.endswith(".qc")
+                    for m in expanded.matches) or is_paired_request(request) or optical):
+            raise PlanError("重采样或单位换算需使用独立的 only 计划，不能同时追加其他分析")
+        if scope is not None:
+            selected = {m.intent_id for m in expanded.matches}
+            for hint in sorted(set(effects.route_hints) - selected):
+                builder.warnings.append(f"规则建议 {hint}，未显式选用，未执行")
+        optional_configs = _optional_eeg_configs(
+            request, recognize=protocol is None and any(s.modality == "EEG" for s in signals_by_id.values()))
+        if optional_configs and {"scale", "resample"} & builder.signal_methods.keys():
+            raise PlanError("单位换算或重采样不得同时使用 EEG 可选分析")
+        optical_refs, od_refs = {}, {}
         last_by_signal: dict[str, str] = {}
-
+        if scope is not None:
+            _add_multitaper_steps(builder, request, signals_by_id, last_by_signal,
+                                  optional_configs.get("multitaper"))
         decisions = {d.signal_id: d for d in identification.streams}
         by_modality = expanded.by_modality()
         for signal_id, signal in signals_by_id.items():
             decision = decisions.get(signal_id)
             if decision is None:
                 continue
-            matches = by_modality.get(signal.modality, [])
-            if not matches:
-                matches = [
-                    IntentMatch(
-                        intent_id="generic.explore",
-                        modality=signal.modality,
-                        score=1.0,
-                        source="fallback",
-                    )
-                ]
-            # Stable order: score, then intent priority.
+            matches = by_modality.get(signal.modality) or [
+                IntentMatch(intent_id="generic.explore", modality=signal.modality, score=1.0, source="fallback")
+            ]
             matches = sorted(
                 {m.intent_id: m for m in matches}.values(),
                 key=lambda m: (-m.score, -INTENT_MAP.get(m.intent_id, Intent("", "", "", [], "")).priority),
             )
+            per_signal_effects = self.effects_by_signal.get(signal_id, effects)
+            builder.current_effects = per_signal_effects
+            last, _qc = _preprocess(builder, signal, decision)
+            if signal.modality != "FNIRS" and builder.signal_methods:
+                try:
+                    last = method_routes.apply(builder, signal, last, "pre")
+                    method_routes.apply(builder, signal, last, "normal")
+                except ValueError as exc:
+                    raise PlanError(f"{signal_id} 专项参数无效，{exc}") from exc
+            last_by_signal[signal_id] = last
+            if signal.modality == "FNIRS":
+                feature = builder.add("feature.fnirs_basic", {"signal": builder.ref(last, "signal")},
+                                      optical_params, reason="按输入层级执行连续波 fNIRS 基础分析")
+                if not feature or builder._by_id[feature].params != optical_params:
+                    raise PlanError("规则禁止或改变了 fNIRS 方案，请检查规则后重新预览")
+                optical_refs[signal_id] = builder.ref(feature, "signal")
+                od_refs[signal_id] = builder.ref(feature, "od")
+                builder.output(f"{signal_id}_fnirs", feature, "summary")
+                builder.output(f"{signal_id}_fnirs_signal", feature, "signal")
+                builder.rationale.append(f"{signal_id}/fnirs.basic · {optical_params['scope']}")
+                continue
+            if scope is not None:
+                basic = INTENT_MAP.get(f"{signal.modality.lower()}.basic")
+                if basic:
+                    ctx = BuildContext(request, signal, decision, basic, per_signal_effects, builder)
+                    _basic_branch(ctx, last, {m.intent_id for m in matches}, optional_configs)
             for match in matches:
                 intent = INTENT_MAP.get(match.intent_id)
                 if not intent:
                     builder.warnings.append(f"unknown intent skipped: {match.intent_id}")
                     continue
+                if scope is not None and (intent.intent_id.endswith((".basic", ".qc")) or
+                        intent.intent_id in {"generic.explore", "multimodal.stress", "eeg.resting_power", "ecg.hrv"}):
+                    continue  # Already covered by the scoped basic branch.
                 template = TEMPLATES.get(intent.template)
                 if not template:
                     builder.warnings.append(f"no template for intent {intent.intent_id}")
                     continue
-                per_signal_effects = self.effects_by_signal.get(signal_id, effects)
-                builder.current_effects = per_signal_effects
-                ctx = BuildContext(
-                    request=request,
-                    signal=signal,
-                    decision=decision,
-                    intent=intent,
-                    effects=per_signal_effects,
-                    builder=builder,
-                )
-                last, _qc = _preprocess(builder, signal, decision)
-                last_by_signal[signal_id] = last
+                ctx = BuildContext(request, signal, decision, intent, per_signal_effects, builder)
                 template(ctx, last)
                 builder.rationale.append(
                     f"{signal_id}/{intent.intent_id}: {intent.title} -> {intent.template}"
@@ -1961,13 +2201,9 @@ class MethodSelector:
                 optional_configs,
             )
 
-        _add_multitaper_steps(
-            builder,
-            request,
-            signals_by_id,
-            last_by_signal,
-            optional_configs.get("multitaper"),
-        )
+        if scope is None:
+            _add_multitaper_steps(builder, request, signals_by_id, last_by_signal,
+                                  optional_configs.get("multitaper"))
         _add_max_t_steps(
             builder,
             optional_configs.get("max_t"),
@@ -1983,10 +2219,44 @@ class MethodSelector:
                     "cohort risk intent requires request.metadata.cohort_labels_path; cohort model skipped"
                 )
 
-        report = _add_report_sink(builder, list(signals_by_id))
+        if advanced:
+            from .fnirs_options import add_steps
+            eeg_refs = {sid: builder.ref(last_by_signal[sid], "signal")
+                        for sid, sig in signals_by_id.items() if sig.modality == "EEG"}
+            builder.current_effects = effects
+            try:
+                add_steps(builder, advanced, optical_refs, eeg_refs, od_refs)
+            except ValueError as exc:
+                raise PlanError(str(exc)) from exc
+        if builder.signal_methods:
+            builder.current_effects = effects
+            try:
+                method_routes.apply(builder, signals_by_id, last_by_signal, "global")
+            except ValueError as exc:
+                raise PlanError(str(exc)) from exc
+            missing = builder.signal_methods.keys() - builder.applied_methods
+            if missing:
+                raise PlanError(f"专项缺少可用信号 {sorted(missing)}")
+        report = _add_report_sink(builder, list(signals_by_id), optional_mode=bool(optional_configs))
         if report is None:
             builder.warnings.append("no terminal result produced; report sink not added")
+        frozen = {key: json.dumps(builder._by_id[key].params, sort_keys=True, default=str)
+                  for key in builder.route_steps}
         builder.finalize()
+        for key, method in builder.connection_methods.items():
+            if builder._by_id[key].params.get("method") != method:
+                raise PlanError(f"规则改变了已选连接方法 {method}，请核对规则后重新预览")
+        for key, params in frozen.items():
+            if json.dumps(builder._by_id[key].params, sort_keys=True, default=str) != params:
+                raise PlanError(f"规则改变了专项参数 {key}，请重新预览")
+        for step in builder.steps:
+            if step.capability.startswith("fnirs."):
+                from .fnirs_options import params_for
+                method = step.capability.split(".", 1)[1]
+                if method not in advanced or step.params != params_for(method, advanced[method]):
+                    raise PlanError("规则不可替代授权或改写 fNIRS 专项参数")
+            if step.capability == "feature.fnirs_basic" and step.params != optical_params:
+                raise PlanError("规则不可改写 fNIRS 基础范围")
         plan = AnalysisPlan(
             plan_id=f"plan_{request.request_id}",
             request_id=request.request_id,
@@ -2001,6 +2271,18 @@ class MethodSelector:
             warnings=builder.warnings,
             metadata={"effects": effects.to_dict()},
         )
+        if scope is not None:
+            plan.metadata["selection"] = scope
+        if builder.signal_methods:
+            plan.metadata["signal_methods"] = jsonable(builder.signal_methods)
+            plan.metadata["signal_outputs"] = {
+                name: ref for name, ref in builder.outputs.items()
+                if ref.partition(".")[0] in builder.route_steps}
+        if optical:
+            from .fnirs_scope import preview_steps
+            plan.metadata["fnirs_preview"] = [preview_steps(s, optical_params) for s in optical]
+        if advanced:
+            plan.metadata["fnirs_advanced"] = advanced
         if optional_configs:
             plan.metadata["eeg_optional"] = {
                 "requested": sorted(optional_configs),

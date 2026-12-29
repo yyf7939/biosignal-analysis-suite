@@ -2,7 +2,7 @@
 
 用于计划审查、方法措辞和报告边界，不替代 `SKILL.md`、`method-matrix.md`、planner 规则或实现合同。参数按 2026-12-17 的仓库实现核对；实现变化后应重新核对。
 
-**边界**：ITPC/ITC、DFA、DPSS 多窗和 max-t 尚待集成验证，即使存在未接线的实验代码，也不登记为已支持能力或默认入口。`stats.cluster_permutation` 有独立代码但不在默认模板中；使用前应按下文第 8 节审查。
+**边界**：ITPC、DFA、DPSS 多窗和 max-T 仅通过 [EEG 选用方法](eeg-optional.md) 中的配置启用。`stats.cluster_permutation` 有独立代码但不在默认模板中；使用前应按下文第 8 节审查。
 
 ## 快速路由
 
@@ -27,7 +27,7 @@
 - 关心的最低/最高频率，以及边缘/短记录是否会影响目标成分。
 
 **操作与报告**
-- 项目默认链：QC → 带通 → 工频陷波 → 平均参考 → ICA/回归 → 分段 → 基线；自定义顺序应单独说明。
+- 事件专项常用链为 QC → 带通 → 工频陷波 → 平均参考 → ICA/回归 → 事件分段 → 基线；自定义顺序应单独说明。
 - 优先在连续数据上滤波并保留可丢弃/可标记的边缘；报告 `l_freq`、`h_freq`、`order`、`padlen`、`padtype`、是否因果回退、边界处理。
 - 用脉冲/阶跃响应、ERP 基线和 PSD 检查拖尾；比较因果与非因果结果，避免把边缘瞬态解释成生理成分。
 
@@ -179,7 +179,7 @@ N 奇：rfft 长度 N//2+1（即 (N+1)/2），无 Nyquist
 **项目边界**
 - `tf.ersp` 对每个 epoch 的每个频率/时间点计算 `10 log10((P+1e-12)/(P_base+1e-12))`，再跨 epoch 平均；输出 `method='ersp_morlet'`、baseline 窗口和 dB。
 - 它不输出 `P_evoked`、`P_induced` 或 ITPC，也没有“先平均复系数再取功率”的选项；`feature.erp` 是时域平均，不等同于时频分解。
-- **ITPC/ITC 尚待集成验证**，不作为项目输出或默认入口。
+- **ITPC** 需显式配置及带标签的事件试次。仅输出描述性结果，不能据此报告显著性。
 
 **依据**：Makeig et al. (2004)；Tallon-Baudry & Bertrand (1999)；Cohen (2014)。
 
@@ -233,7 +233,7 @@ N 奇：rfft 长度 N//2+1（即 (N+1)/2），无 Nyquist
 - `stats.permutation_test`：逐特征组间检验，默认 500 次、`fdr_bh`，可设 `none`；双样本为标准化均值差，多组为组间平方和统计量；默认按独立样本置换。`paired=True` 目前只给出“没有配对键、按独立样本运行”的 warning，没有实现配对/区组置换。
 - `stats.cluster_permutation`：代码存在但不在默认模板、本阶段未做端到端验证；只支持两组，默认阈值 `std(stat)`，默认邻接为按特征索引的一维链，自定义 `adjacency` 才能形成所需时空邻接；没有组/被试区组交换，也没有 max-t 输出。
 - `stats.connectivity_test`：pair 级 p 值没有跨 pair FDR，不是默认连接模板步骤。
-- **max-t 最大统计量校正尚待集成验证**，不登记为可用能力或默认校正。
+- **max-T 最大统计量校正** 需显式配置 `metadata.eeg_optional.max_t`，仅用于符合条件的两条件配对设计。
 
 **依据**：FieldTrip 聚类检验常见问题（P0）；Maris & Oostenveld (2007)；Sassenhagen & Draschkow (2019)；Nichols & Holmes (2002)；Benjamini & Hochberg (1995)。
 

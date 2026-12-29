@@ -27,7 +27,7 @@
     "scope": {
       "type": "object",
       "properties": {
-        "modalities": {"type": "array", "items": {"type": "string", "enum": ["EEG", "EMG", "ECG", "UNKNOWN"]}},
+        "modalities": {"type": "array", "items": {"type": "string", "enum": ["EEG", "EMG", "ECG", "FNIRS", "UNKNOWN"]}},
         "intents": {"type": "array", "items": {"type": "string"}},
         "stages": {"type": "array", "items": {"type": "string"}},
         "dataset_tags": {"type": "array", "items": {"type": "string"}}

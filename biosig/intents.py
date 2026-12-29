@@ -9,10 +9,18 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from .fnirs_options import METHODS as OPTICAL_METHODS
+from .selection import electrical_goal, mentions
 from .contracts import Intent, IntentMatch, IntentResolution
 
 
 INTENTS: list[Intent] = [
+    # The dedicated selector authorizes these, independently of keyword scoring.
+    *[Intent("fnirs." + k, "FNIRS", labels[0], [], "fnirs_advanced")
+      for k, labels in OPTICAL_METHODS.items()],
+    *[Intent(f"{m}.basic", m.upper(), title + "基础分析",
+             ["基础", "常规", "basic", title + "基础", "基础" + title, m + " basic", "basic " + m, m + "基础", "基础" + m],
+             m + "_basic") for m, title in (("eeg", "脑电"), ("emg", "肌电"), ("ecg", "心电"), ("fnirs", "功能性近红外"))],
     Intent(
         "eeg.resting_power",
         "EEG",
@@ -25,34 +33,34 @@ INTENTS: list[Intent] = [
         "eeg.erp",
         "EEG",
         "事件相关电位",
-        ["erp", "事件相关", "诱发电位", "evoked", "锁时"],
+        ["erp", "事件相关电位", "诱发电位", "evoked potential", "p300"],
         "eeg_erp",
-        ["erp_waveform", "cluster_test"],
+        ["erp_waveform"],
         labels_required=True,
     ),
     Intent(
         "eeg.motor_execution",
         "EEG",
         "运动执行分类",
-        ["运动执行", "motor execution", "execution", "执行动作", "movement execution"],
+        ["运动执行", "motor execution", "执行动作", "movement execution"],
         "eeg_motor_execution",
-        ["classification", "confusion_matrix", "feature_importance"],
+        ["classification", "confusion_matrix"],
         labels_required=True,
     ),
     Intent(
         "eeg.motor_imagery",
         "EEG",
         "运动想象分类",
-        ["运动想象", "motor imagery", "mi", "左右手", "decode", "脑机接口", "bci"],
+        ["运动想象", "motor imagery", "mi"],
         "eeg_motor_imagery",
-        ["classification", "confusion_matrix", "feature_importance"],
+        ["classification", "confusion_matrix"],
         labels_required=True,
     ),
     Intent(
         "eeg.connectivity",
         "EEG",
         "功能连接",
-        ["连接", "connectivity", "功能连接", "相干", "coherence", "wpli", "plv", "网络"],
+        ["连接", "connectivity", "功能连接", "相干", "coherence", "wpli", "plv"],
         "eeg_connectivity",
         ["connectivity_matrix", "network_plot"],
     ),
@@ -60,7 +68,7 @@ INTENTS: list[Intent] = [
         "eeg.causal",
         "EEG",
         "因果连接",
-        ["因果", "causal", "granger", "格兰杰", "定向", "有效连接"],
+        ["因果", "causal", "granger", "格兰杰", "定向连接", "有效连接"],
         "eeg_causal",
         ["causal_matrix"],
     ),
@@ -92,7 +100,7 @@ INTENTS: list[Intent] = [
         "eeg.sleep",
         "EEG",
         "睡眠分期",
-        ["睡眠", "sleep", "分期", "staging", "psg"],
+        ["睡眠分期", "sleep staging", "sleep stage"],
         "eeg_sleep",
         ["hypnogram", "stage_summary"],
         labels_required=True,
@@ -101,7 +109,7 @@ INTENTS: list[Intent] = [
         "eeg.seizure",
         "EEG",
         "癫痫检测",
-        ["癫痫", "seizure", "发作", "epileptiform", "棘波"],
+        ["癫痫检测", "seizure detection", "发作检测", "epileptiform", "棘波检测"],
         "eeg_seizure",
         ["seizure_events"],
         labels_required=False,
@@ -110,7 +118,7 @@ INTENTS: list[Intent] = [
         "eeg.time_frequency",
         "EEG",
         "时频分析",
-        ["时频", "time-frequency", "time frequency", "ersp", "小波", "wavelet", " spectrogram"],
+        ["时频", "time-frequency", "time frequency", "ersp", "事件相关谱扰动", "小波", "wavelet", " spectrogram"],
         "eeg_time_frequency",
         ["tfr", "ersp"],
     ),
@@ -126,7 +134,7 @@ INTENTS: list[Intent] = [
         "emg.fatigue",
         "EMG",
         "肌肉疲劳",
-        ["疲劳", "fatigue", "耐力", "肌肉", "肌电", "emg", "median frequency", "中值频率"],
+        ["疲劳", "fatigue", "耐力分析"],
         "emg_fatigue",
         ["fatigue_trend", "median_frequency"],
     ),
@@ -134,7 +142,7 @@ INTENTS: list[Intent] = [
         "emg.cohort_risk",
         "EMG",
         "EMG 队列/BBS 回归",
-        ["bbs", "berg", "跌倒", "fall", "风险", "平衡", "队列", "cohort"],
+        ["bbs", "berg", "跌倒风险", "fall risk", "队列回归", "cohort regression"],
         "emg_cohort",
         ["cohort_model", "regression_metrics"],
         labels_required=True,
@@ -143,7 +151,7 @@ INTENTS: list[Intent] = [
         "emg.activation",
         "EMG",
         "激活起始",
-        ["激活", "onset", "发力", "起始", "envelope", "包络"],
+        ["激活", "onset", "发力起始", "activation"],
         "emg_activation",
         ["onset_times", "envelope"],
     ),
@@ -151,7 +159,7 @@ INTENTS: list[Intent] = [
         "emg.gesture",
         "EMG",
         "肌电手势分类",
-        ["手势", "gesture", "动作识别", "prosthesis", "假肢"],
+        ["手势识别", "手势分类", "gesture classification", "gesture recognition", "动作识别"],
         "emg_gesture",
         ["classification", "confusion_matrix"],
         labels_required=True,
@@ -168,7 +176,7 @@ INTENTS: list[Intent] = [
         "ecg.hrv",
         "ECG",
         "心率变异性",
-        ["hrv", "心率变异", "心率", "heart rate", "自主神经", "lf", "hf", "rmssd"],
+        ["hrv", "心率变异", "heart rate variability", "rmssd"],
         "ecg_hrv",
         ["hrv_metrics", "tachogram", "hrv_psd"],
     ),
@@ -176,7 +184,7 @@ INTENTS: list[Intent] = [
         "ecg.arrhythmia",
         "ECG",
         "心律失常检测",
-        ["心律失常", "arrhythmia", "房颤", "afib", "早搏", "ectopic", "节律"],
+        ["心律失常", "arrhythmia", "房颤", "afib", "早搏", "ectopic", "节律异常"],
         "ecg_arrhythmia",
         ["detection_metrics", "rr_plot"],
         labels_required=True,
@@ -185,7 +193,7 @@ INTENTS: list[Intent] = [
         "ecg.morphology",
         "ECG",
         "心电形态",
-        ["形态", "morphology", "qrs", "波形", "st segment", "t波"],
+        ["形态分析", "心电形态", "morphology", "qrs", "st segment", "t波"],
         "ecg_morphology",
         ["qrs_features", "beat_plot"],
     ),
@@ -224,19 +232,29 @@ def resolve_intents(
     modalities: Iterable[str],
     hints: Iterable[str] = (),
 ) -> IntentResolution:
-    goal_lower = (goal or "").lower()
+    hints = list(hints)
     available = set(modalities)
+    from .method_routes import legacy_parts
+    goal_lower, excluded = legacy_parts(electrical_goal(goal) if "FNIRS" in available else goal)
     matches: list[IntentMatch] = []
     matched_any = False
 
     for intent in INTENTS:
         if intent.modality != "ANY" and intent.modality not in available:
             continue
+        text = goal_lower
+        if intent.intent_id == "eeg.time_frequency" and (
+                mentions(excluded, "ersp") or "事件相关谱扰动" in excluded):
+            continue
+        if intent.intent_id == "eeg.connectivity":
+            # Directed connectivity does not imply an additional wPLI analysis.
+            for phrase in ("因果连接", "有效连接", "定向连接", "causal connectivity", "effective connectivity"):
+                text = text.replace(phrase, "")
         hits: list[str] = []
         score = 0.0
         for keyword in intent.keywords:
             key = keyword.lower()
-            if key and key in goal_lower:
+            if mentions(text, key) and not mentions(excluded, key):
                 hits.append(keyword)
                 score += max(1.0, min(3.0, len(key) / 3.0))
         if score > 0:
@@ -252,10 +270,15 @@ def resolve_intents(
             )
 
     for hint in hints:
-        hint_lower = str(hint).lower()
+        hint_lower = str(hint).strip().lower()
         hint_key = hint_lower.replace("_", " ").replace("-", " ")
         for intent in INTENTS:
             if intent.modality != "ANY" and intent.modality not in available:
+                continue
+            if intent.intent_id == "eeg.connectivity" and hint_lower in {"plv", "wpli", "coherence", "相干"}:
+                if mentions(excluded, hint_lower):
+                    continue
+            elif any(mentions(excluded, word) for word in intent.keywords):
                 continue
             if hint_lower == intent.intent_id.lower() or hint_key in [
                 k.lower().replace("_", " ").replace("-", " ") for k in intent.keywords
@@ -297,12 +320,12 @@ def resolve_intents(
 
     # Guarantee at least a generic intent for every detected modality.
     for modality in sorted(available):
-        if modality not in {"EEG", "EMG", "ECG"}:
+        if modality not in {"EEG", "EMG", "ECG", "FNIRS"}:
             continue
         if not any(m.modality == modality for m in expanded):
             expanded.append(
                 IntentMatch(
-                    intent_id="generic.explore",
+                    intent_id="fnirs.basic" if modality == "FNIRS" else "generic.explore",
                     modality=modality,
                     score=0.1,
                     matched_keywords=[],

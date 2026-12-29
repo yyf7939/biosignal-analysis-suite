@@ -24,7 +24,7 @@ from biosig.formats import write_edf, write_bdf, write_wfdb, write_bids
 ## 报告规则
 
 - COBIDAS 与 TRIPOD 条目标记为 `present`、`partial` 或 `missing`，并列出所有缺失条目。
-- AAMI 评价需要 `reference_labels`、`predicted_labels` 和 `r_peaks_s`。缺少输入时注明“未计算”。
+- 仅在点名 AAMI 时检查 `reference_labels`、`predicted_labels` 和 `r_peaks_s`。缺少必要输入时在交付原因中注明“未计算”。未点名时不展示 AAMI 栏目。
 - 置换重要性全为零时，归因模块回退到 `univariate_f_score_fallback`。说明实际使用的方法，避免把回退指标解释为因果关系。
 - 二分类模型提供预测概率时，报告 Brier 分数、ECE 和可靠性曲线。
 - 只有实际运行 `ml.external_validate` 后才报告外部验证结果，否则将 TRIPOD T11 标记为缺失。

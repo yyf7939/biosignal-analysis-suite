@@ -18,7 +18,7 @@ from typing import Any, Iterable, Mapping, Protocol, runtime_checkable
 
 import numpy as np
 
-MODALITIES = ("EEG", "EMG", "ECG", "UNKNOWN")
+MODALITIES = ("EEG", "EMG", "ECG", "FNIRS", "UNKNOWN")
 STAGES = (
     "qc",
     "preprocess",
@@ -179,6 +179,10 @@ class Signal:
         if self.sfreq <= 0:
             raise ValueError("sfreq must be positive")
         self.modality = self.modality.upper()
+        if self.modality in {"FNIR", "功能性近红外", "功能近红外", "功能性近红外光谱"}:
+            self.modality = "FNIRS"
+        if self.modality == "FNIRS" and self.units == "uV":
+            self.units = "unknown"
         if self.modality not in MODALITIES:
             self.modality = "UNKNOWN"
 
@@ -202,6 +206,13 @@ class Signal:
         idx = self.channel_indices(channels)
         if not idx:
             raise ValueError("none of the requested channels are present")
+        metadata = dict(self.metadata)
+        if self.modality == "FNIRS" and "fnirs" in metadata:
+            optical = dict(metadata["fnirs"])
+            if "channels" in optical:
+                optical["channels"] = [dict(optical["channels"][i]) for i in idx]
+            metadata["fnirs"] = optical
+            metadata.pop("_fnirs_qc", None)
         return Signal(
             data=self.data[idx].copy(),
             sfreq=self.sfreq,
@@ -210,7 +221,7 @@ class Signal:
             modality=self.modality,
             signal_id=self.signal_id,
             events=list(self.events),
-            metadata=dict(self.metadata),
+            metadata=metadata,
         )
 
     def copy(self) -> "Signal":
@@ -616,6 +627,7 @@ class ComplianceResult:
         return {
             "framework": self.framework,
             "counts": counts,
+            "items": jsonable(self.items),
             "missing": list(self.missing),
             "metadata": jsonable(self.metadata),
         }

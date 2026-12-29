@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from biosig.capabilities.report import ExportReport
-from biosig.contracts import AAMIResult, AnalysisRequest, RunContext, SignalRecord, StatsResult
+from biosig.contracts import AAMIResult, AnalysisRequest, ComplianceResult, RunContext, SignalRecord, StatsResult
 from biosig.report_layout import render_html
 
 
@@ -136,12 +136,23 @@ class ReportSectionTests(unittest.TestCase):
         ctx = _ctx("EEG", "EEG 频谱与质量检查", steps=["qc.signal_quality", "tf.welch"], executed=["qc.signal_quality", "tf.welch"])
         report, md, _ = _render(ctx)
         self.assertIn("COBIDAS MEEG", md)
+        self.assertIn("没有可用的合规清单结果", md)
         self.assertNotIn("TRIPOD", md)
         self.assertNotIn("AAMI", md)
         self.assertNotIn("概率校准", md)
         self.assertIn("compliance", report.sections)
         self.assertNotIn("aami", report.sections)
         self.assertNotIn("explainability_calibration", report.sections)
+
+    def test_actual_checklist_replaces_eeg_guidance(self):
+        ctx = _ctx("EEG", "规范检查", executed=["qc.signal_quality", "report.compliance"])
+        checklist = ComplianceResult("cobidas", [
+            dict(id="ref", requirement="参考", status="missing", evidence="待复核")
+        ], ["ref"])
+        report, md, _ = _render(ctx, {"compliance": checklist})
+        self.assertIn("compliance", report.sections)
+        self.assertIn("待复核", md)
+        self.assertNotIn("没有可用的合规清单结果", md)
 
     def test_pure_emg_omits_compliance_aami_and_model_filler(self):
         ctx = _ctx("EMG", "EMG 疲劳分析", steps=["qc.signal_quality", "feature.emg_fatigue"], executed=["qc.signal_quality", "feature.emg_fatigue"])

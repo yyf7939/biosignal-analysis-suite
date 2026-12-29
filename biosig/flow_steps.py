@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from .fnirs_options import METHODS as OPTICAL_METHODS
+
 SHORT_NAMES = {
+    **{"fnirs." + k: labels[0] for k, labels in OPTICAL_METHODS.items()},
     "qc.signal_quality": "质量检查",
     "filter.bandpass": "带通滤波",
     "filter.notch": "工频陷波",
@@ -25,12 +28,18 @@ SHORT_NAMES = {
     "feature.spectral": "频域特征",
     "feature.time_domain": "时域特征",
     "feature.hrv": "HRV指标",
+    "feature.eeg_basic": "脑电时域",
+    "feature.fnirs_basic": "近红外分析",
+    "feature.emg_basic": "肌电幅频",
     "feature.emg_fatigue": "疲劳特征",
     "feature.emg_mvc": "MVC归一",
     "feature.emg_onset": "起始检测",
     "feature.ecg_delineation": "ECG分割",
     "feature.ecg_morphology": "形态特征",
     "feature.connectivity": "连接特征",
+    "feature.aami_input": "搏次配对",
+    "feature.surrogate_observed": "连接观测值",
+    "feature.event_channel_summary": "试次通道汇总",
     "feature.directed_connectivity": "有向连接",
     "feature.graph_metrics": "图论指标",
     "feature.microstates": "微状态",
@@ -47,7 +56,7 @@ SHORT_NAMES = {
     "preprocess.csd": "CSD",
     "preprocess.detrend": "去趋势",
     "preprocess.resample": "重采样",
-    "preprocess.rest": "静息段",
+    "preprocess.rest": "REST参考",
     "preprocess.scale": "缩放",
     "reduce.pca": "PCA降维",
     "reduce.lda": "LDA降维",
@@ -60,7 +69,7 @@ SHORT_NAMES = {
     "fusion.multimodal": "多模态融合",
     "explain.attribution": "模型归因",
     "ml.spatial_eval": "空间评估",
-    "ml.external_validate": "外部验证",
+    "ml.external_input": "外部模型声明",
     "ecg.delineate": "R峰检测",
     "ecg.rpeak": "R峰检测",
     "stats.describe": "描述统计",
@@ -108,6 +117,9 @@ def _fmt_number(value: Any) -> str:
 
 def _params(capability: str, params: dict[str, Any]) -> str:
     p = params if isinstance(params, dict) else {}
+    if capability == "feature.fnirs_basic":
+        return {"prepare": "专项前处理", "quality": "接触与质量", "od": "目标 ΔOD", "hb": "目标浓度变化",
+                "stats": "全程描述", "full": "逐记录基础分析"}.get(p.get("scope", "full"), "")
     if capability in {"filter.bandpass", "filter.bandstop"}:
         lo, hi = _fmt_number(p.get("l_freq")), _fmt_number(p.get("h_freq"))
         return f"{lo}–{hi} Hz" if lo and hi else ""
@@ -180,6 +192,16 @@ def _step_records(rc, ctx=None) -> list[dict[str, Any]]:
             if str(step.get("capability", "")) in executed
             and not _is_auxiliary(str(step.get("capability", "")))
         ]
+    fallbacks = (ctx.metadata or {}).get("passthrough_warnings", {}) if ctx is not None else {}
+    if fallbacks:
+        ica_ids = {s.get("step_id") for s in selected if s.get("capability") == "artifact.ica"}
+        # Paired diagrams use one representative branch for all records.
+        mixed = rc.paired and bool(ica_ids.intersection(fallbacks)) and bool(ica_ids.difference(fallbacks))
+        selected = [
+            dict(step, _ica_fallback="mixed" if mixed else step.get("step_id") in fallbacks)
+            if step.get("capability") == "artifact.ica" else step
+            for step in selected
+        ]
     return selected
 
 
@@ -208,6 +230,10 @@ def _modality_map(ctx) -> dict[str, str]:
 
 def _header(rc) -> str:
     modality = rc.modality if rc.modality != "UNKNOWN" else "信号"
+    steps = (getattr(rc, "plan", {}) or {}).get("steps", [])
+    if (any(s.get("capability") == "feature.fnirs_basic" for s in steps)
+            and sum(s.get("capability") == "qc.signal_quality" for s in steps) > 1):
+        return f"{modality}  ·  按记录处理  ·  共 {rc.events} 事件"
     units = f"  ·  {rc.units}" if getattr(rc, "units", "") else ""
     return f"{modality}  ·  {rc.channels} 通道  ·  {rc.sfreq:g} Hz  ·  {rc.events} 事件{units}"
 
@@ -228,6 +254,8 @@ def _dedupe(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             result.append(dict(step))
             continue
         index = seen[capability]
+        if step.get("_ica_fallback") != result[index].get("_ica_fallback"):
+            result[index]["_ica_fallback"] = "mixed"
         previous = _params(capability, result[index].get("params") or {})
         current = _params(capability, step.get("params") or {})
         if current and current != previous:
@@ -238,6 +266,15 @@ def _dedupe(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _node(step: dict[str, Any]) -> tuple[str, str]:
     capability = str(step.get("capability", ""))
+    if step.get("_ica_fallback") == "mixed":
+        return ("ICA部分未收敛", "按记录处理")
+    if step.get("_ica_fallback"):
+        return ("ICA未收敛", "保留输入信号")
+    if capability == "feature.hrv" and (step.get("params") or {}).get("heart_only"):
+        return ("心率与RR", "")
+    if capability == "feature.emg_basic" and (step.get("params") or {}).get("metrics"):
+        labels = ["iEMG" if item == "iemg" else item.upper() for item in step["params"]["metrics"]]
+        return (labels[0], "") if len(labels) == 1 else ("肌电指标", " · ".join(labels))
     params = step.get("_merged_params") or _params(capability, step.get("params") or {})
     return (_short(capability), params)
 
@@ -488,14 +525,12 @@ def build_flow_graph(ctx, rc) -> dict[str, Any] | None:
         branch_parent = parent_id
         while branch_parent and len(children.get(branch_parent, [])) <= 1:
             branch_parent = parents.get(branch_parent)
-        branch_capability = (
-            nodes[branch_parent]["capability"] if branch_parent else ""
-        )
+        branch_name = nodes[branch_parent]["name"] if branch_parent else _short("")
         item["label"] = (
             nodes[item["id"]]["name"]
             + "（"
             + ("每记录；" if paired_graph else "")
-            + f"自 {_short(branch_capability)} 后）"
+            + f"自 {branch_name} 后）"
         )
     depth: dict[str, int] = {root: 0}
     queue = [root]
@@ -586,7 +621,7 @@ def build_flow_spec(ctx, rc):
                     break
             label = (
                 f"{_short(str(terminal.get('capability')))} · 自 "
-                f"{_short(str(branch_parent.get('capability')))} 后"
+                f"{_node(branch_parent)[0]} 后"
             )
             nodes = [_input_node(rc)] + [_node(step) for step in path]
             if paired_branch and str(terminal.get("capability")) in {
@@ -597,11 +632,12 @@ def build_flow_spec(ctx, rc):
                 # same DPSS spectra.  The summary is derived during report
                 # assembly and never consumes max-T output, so they are
                 # parallel lanes after DPSS.
+                spectrum_name = "Welch" if terminal["capability"] == "tf.welch" else "DPSS"
                 if max_t_steps:
                     lanes.append(
                         (
                             "max-T · 自 "
-                            f"{_short(str(branch_parent.get('capability')))} 后"
+                            f"{_node(branch_parent)[0]} 后"
                             "（每记录 DPSS）",
                             nodes + [_node(step) for step in max_t_steps],
                         )
@@ -609,8 +645,8 @@ def build_flow_spec(ctx, rc):
                 lanes.append(
                     (
                         "配对描述汇总 · 自 "
-                        f"{_short(str(branch_parent.get('capability')))} 后"
-                        "（每记录 DPSS）",
+                        f"{_node(branch_parent)[0]} 后"
+                        f"（每记录 {spectrum_name}）",
                         nodes + [("配对描述汇总", "报告阶段派生；不消费 max-T")],
                     )
                 )
@@ -659,7 +695,7 @@ def build_flow_spec(ctx, rc):
 
 def method_steps(rc, ctx=None) -> list[str]:
     """Short successful step names, in the same order used by the flow figure."""
-    names = [_short(str(step.get("capability", ""))) for step in _dedupe(_step_records(rc, ctx))]
+    names = [_node(step)[0] for step in _dedupe(_step_records(rc, ctx))]
     if rc.paired:
         names.append("配对汇总" if rc.paired_status == "complete" else "配对检查")
     return names

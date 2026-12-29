@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
+from scipy.integrate import trapezoid
 from scipy import signal as sps
 from scipy import stats as spstats
 
@@ -86,7 +89,7 @@ class ASR(BaseCapability):
 class ICLabelHeuristic(BaseCapability):
     spec = CapabilitySpec(
         name="artifact.iclabel",
-        version="1.0.0",
+        version="1.1.0",
         title="ICLabel 风格成分分类",
         description="FastICA 后按频谱/峭度/参考相关给出 brain/eye/muscle/heart/noise 概率并剔除高置信伪迹。",
         stage="artifact",
@@ -114,9 +117,12 @@ class ICLabelHeuristic(BaseCapability):
         if signal.n_channels < 3:
             raise SkipStep("ICLabel-style classification needs at least 3 channels")
         from sklearn.decomposition import FastICA
+        from sklearn.exceptions import ConvergenceWarning
 
         data = finite(signal.data)
         rank = int(np.linalg.matrix_rank(data - np.mean(data, axis=1, keepdims=True)))
+        if rank < 2:
+            raise SkipStep("ICLabel needs a centered signal of rank at least two")
         n_comp = min(int(params.get("n_components", signal.n_channels - 1)), signal.n_channels, rank)
         n_comp = max(2, n_comp)
         ica = FastICA(
@@ -127,9 +133,20 @@ class ICLabelHeuristic(BaseCapability):
             whiten="unit-variance",
         )
         try:
-            sources = ica.fit_transform(data.T).T
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", ConvergenceWarning)
+                sources = ica.fit_transform(data.T).T
+        except ConvergenceWarning:
+            status = {"converged": False, "fallback": "passthrough", "max_iter": 1000}
+            return ModuleResult(
+                outputs={"signal": signal, "labels": {**status, "components": [], "removed": []}},
+                metrics={**status, "removed_components": 0},
+                warnings=[f"{signal.signal_id}：FastICA 未收敛，跳过启发式分类和剔除，保留输入信号。"],
+            )
         except Exception as exc:
             raise SkipStep(f"ICA failed: {exc}") from exc
+        if not np.all(np.isfinite(sources)):
+            raise SkipStep("ICLabel received non-finite ICA sources")
         labels = []
         for idx, comp in enumerate(sources):
             labels.append(_classify_component(comp, data, signal, idx))
@@ -143,10 +160,9 @@ class ICLabelHeuristic(BaseCapability):
         threshold = float(params.get("threshold", 0.6))
         max_remove = int(params.get("max_remove", 2))
         removed = [idx for score, label, idx in scored if score >= threshold][:max_remove]
-        clean = sources.copy()
-        for idx in removed:
-            clean[idx] = 0.0
-        reconstructed = ica.inverse_transform(clean.T).T
+        # Subtract only rejected components; a reduced-rank fit must not
+        # discard the residual subspace, even when no component is rejected.
+        reconstructed = data - ica.mixing_[:, removed] @ sources[removed] if removed else data.copy()
         out = Signal(
             data=reconstructed,
             sfreq=signal.sfreq,
@@ -158,16 +174,16 @@ class ICLabelHeuristic(BaseCapability):
             metadata={**signal.metadata, "iclabel_removed": removed, "iclabel": labels},
         )
         return ModuleResult(
-            outputs={"signal": out, "labels": {"components": labels, "removed": removed}},
-            metrics={"removed_components": len(removed)},
+            outputs={"signal": out, "labels": {"converged": True, "components": labels, "removed": removed}},
+            metrics={"converged": True, "removed_components": len(removed)},
             warnings=[] if removed else ["no component exceeded the non-brain threshold"],
         )
 
 
 def _classify_component(comp: np.ndarray, data: np.ndarray, signal: Signal, idx: int) -> dict[str, float]:
     comp = finite(comp)
-    freqs, psd = sps.welch(comp, fs=signal.sfreq, nperseg=min(1024, max(64, len(comp))))
-    total = np.trapezoid(psd, freqs) + 1e-12
+    freqs, psd = sps.welch(comp, fs=signal.sfreq, nperseg=min(1024, len(comp)))
+    total = trapezoid(psd, freqs) + 1e-12
     low = _band(freqs, psd, 0.5, 4) / total
     alpha = _band(freqs, psd, 8, 13) / total
     high = _band(freqs, psd, 20, min(signal.sfreq / 2, 100)) / total
@@ -191,7 +207,7 @@ def _classify_component(comp: np.ndarray, data: np.ndarray, signal: Signal, idx:
 
 def _band(freqs: np.ndarray, psd: np.ndarray, lo: float, hi: float) -> float:
     mask = (freqs >= lo) & (freqs < hi)
-    return float(np.trapezoid(psd[mask], freqs[mask])) if mask.any() else 0.0
+    return float(trapezoid(psd[mask], freqs[mask])) if mask.any() else 0.0
 
 
 def _spectral_slope(freqs: np.ndarray, psd: np.ndarray) -> float:

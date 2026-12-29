@@ -2,8 +2,7 @@
 
 ## 1. 口径与范围
 
-本清单以 `biosig.registry` 当前注册表为唯一来源，覆盖全部 **81 个能力**。
-实现范围限定为 `biosig/capabilities/*.py`；`biosig/formats.py`、`biosig/ingest.py`、`biosig/planner.py` 等属于 M0/计划/编排基础设施，不是注册能力，不在本清单的能力条目中。
+下表保留编制时 `biosig/capabilities/*.py` 的 81 项登记口径。当前开发版还通过 `biosig/method_routes/`、`biosig/stats_bridge/routes/` 注册输入适配器，并动态注册 fNIRS 专项。当前能力及导出限制以 `biosig catalog --routes` 为准，见[信号专项入口](19-method-routes.md)。独立统计方法另见[统计方法表](../packages/bsstats/METHODS.md)。
 
 | 项目 | 数量/结果 |
 |---|---|

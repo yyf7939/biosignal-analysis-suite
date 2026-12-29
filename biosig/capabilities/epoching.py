@@ -13,6 +13,7 @@ from ..contracts import (
     Signal,
     SkipStep,
 )
+from ..formats import microvolt_factor
 from ..registry import register
 from .util import BaseCapability, as_epochs, as_signal, finite
 
@@ -256,7 +257,7 @@ def _baseline(epochs: Epochs, window: list[float]) -> Epochs:
 
 def _reject(epochs: Epochs, threshold_uv: float) -> Epochs:
     peak_to_peak = np.ptp(epochs.data, axis=2).max(axis=1)
-    keep = peak_to_peak <= threshold_uv
+    keep = peak_to_peak * microvolt_factor(epochs.metadata.get("units", "uV")) <= threshold_uv
     if not keep.any():
         raise SkipStep(f"all epochs exceeded the rejection threshold ({threshold_uv} uV)")
     return Epochs(

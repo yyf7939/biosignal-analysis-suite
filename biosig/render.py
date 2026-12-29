@@ -416,6 +416,12 @@ def _flow_spec(
         if isinstance(step, dict) and step.get("status") == "success" and step.get("capability")
     ]
     metadata: dict[str, Any] = {"signals": signals}
+    metadata["passthrough_warnings"] = {
+        step["step_id"]: step.get("warnings", [])
+        for step in (manifest.get("steps") or [])
+        if isinstance(step, dict) and step.get("status") == "success"
+        and step.get("step_id") and (step.get("metrics") or {}).get("fallback") == "passthrough"
+    }
     if successful:
         metadata["executed_step_ids"] = successful
     context = SimpleNamespace(metadata=metadata)

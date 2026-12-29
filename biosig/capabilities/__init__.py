@@ -21,6 +21,8 @@ from . import (  # noqa: F401
     features,
     features_extra,
     filtering,
+    fnirs,
+    fnirs_advanced,
     fusion_dl,
     ml,
     network_advanced,
@@ -34,6 +36,13 @@ from . import (  # noqa: F401
     timefreq,
     viz,
 )
+
+from ..method_routes import learning, peripheral
+from ..stats_bridge import routes as network_routes
+from ..registry import _REGISTRY
+
+for _module in (learning, peripheral, network_routes):
+    _module.register(_REGISTRY)
 
 __all__ = [
     "advanced_artifact",
@@ -51,6 +60,8 @@ __all__ = [
     "features",
     "features_extra",
     "filtering",
+    "fnirs",
+    "fnirs_advanced",
     "fusion_dl",
     "ml",
     "network_advanced",

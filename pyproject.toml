@@ -4,18 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "biosignal-analysis-suite"
-version = "0.2.0"
-description = "Modality-aware EEG/EMG/ECG analysis suite with a versioned rule store and auditable orchestration"
+version = "0.4.0"
+description = "Modality-aware EEG/EMG/ECG/fNIRS analysis suite with a versioned rule store and auditable orchestration"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "BioSignal Analysis Suite" }]
 dependencies = [
-  "numpy>=1.26",
+  "numpy>=2.0",
   "scipy>=1.11",
   "scikit-learn>=1.4",
   "matplotlib>=3.8",
+  "h5py>=3.11",
   "PyYAML>=6.0",
+  "packaging>=23.2",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +37,8 @@ biosig = [
   "py.typed",
   "report_assets/*.css",
   "report_assets/*.svg",
+  "method_routes/*/METHODS.md",
+  "stats_bridge/routes/METHODS.md",
 ]
 "biosig.resources" = [
   "rules/*.json",

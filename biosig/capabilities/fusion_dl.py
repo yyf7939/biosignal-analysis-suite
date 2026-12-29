@@ -16,15 +16,50 @@ from ..contracts import (
     SkipStep,
 )
 from ..registry import register
-from ..validation import SplitError, infer_split_spec, make_outer_folds, model_split_metadata
+from ..validation import (
+    SplitError, feature_metadata_from_epochs, infer_split_spec, make_outer_folds, model_split_metadata,
+)
 from .util import BaseCapability, as_epochs, as_features, finite, require_labels
+
+
+def _fusion_keys(fs: FeatureSet, signal_id: str | None) -> list[str]:
+    ids = list(fs.sample_ids)
+    if not ids or len(ids) != len(fs.X) or any(not isinstance(i, str) or not i.strip() for i in ids):
+        raise SkipStep("fusion requires one valid sample ID per row")
+    if signal_id is not None:
+        # Epoch IDs include the recording ID. Only an explicit synchronization
+        # declaration permits comparison of their shared time/event suffixes.
+        key = signal_id
+        if not key or any(not i.startswith(f"{key}:") for i in ids):
+            raise SkipStep("synchronized fusion requires signal-qualified epoch IDs")
+        ids = [i[len(key) + 1:] for i in ids]
+    if len(set(ids)) != len(ids):
+        raise SkipStep("ambiguous sample IDs in fusion input")
+    return ids
+
+
+def _check_alignment(blocks, signal_ids):
+    first = blocks[0]
+    keys = _fusion_keys(first, signal_ids[0])
+    for fs, signal_id in zip(blocks, signal_ids):
+        if _fusion_keys(fs, signal_id) != keys:
+            raise SkipStep("sample IDs or ordering differ between modalities")
+        for attr in ("y", "groups"):
+            value = getattr(fs, attr)
+            if (value is not None and np.shape(value) != (len(keys),)) or not np.array_equal(
+                    value, getattr(first, attr)):
+                raise SkipStep(f"fusion {attr} mismatch")
+        for field in ("subject_id", "session_id", "session_ids", "participant_id", "window_s", "tmin", "tmax"):
+            if not np.array_equal(fs.metadata.get(field), first.metadata.get(field)):
+                raise SkipStep(f"fusion {field} mismatch")
+    return keys
 
 
 @register("fusion.multimodal")
 class MultimodalFusion(BaseCapability):
     spec = CapabilitySpec(
         name="fusion.multimodal",
-        version="1.0.0",
+        version="1.1.0",
         title="多模态融合",
         description="特征级拼接或决策级概率平均；按 sample_id 对齐，缺失则拒绝。",
         stage="feature",
@@ -36,6 +71,8 @@ class MultimodalFusion(BaseCapability):
             "properties": {
                 "mode": {"type": "string", "enum": ["features", "late"]},
                 "prefix": {"type": "string"},
+                "synchronized": {"type": "boolean"},
+                "signal_ids": {"type": "array"},
             },
             "required": ["mode"],
             "additionalProperties": False,
@@ -46,36 +83,64 @@ class MultimodalFusion(BaseCapability):
 
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         mode = params["mode"]
-        items = list(inputs.values())
+        synchronized = params.get("synchronized", False)
+        features = [x for x in inputs.values() if isinstance(x, FeatureSet)]
+        signal_ids = [None] * len(features)
+        if synchronized:
+            signal_ids = params.get("signal_ids", [])
+            features = [inputs.get(f"features_{i}") for i in range(len(features))]
+            if (not features or len(features) != len(signal_ids)
+                    or not all(isinstance(fs, FeatureSet) for fs in features)
+                    or not all(isinstance(s, str) and s for s in signal_ids)
+                    or len(set(signal_ids)) != len(signal_ids)):
+                raise SkipStep("synchronized fusion requires explicit, distinct signal IDs")
         if mode == "features":
-            feature_sets = [x for x in items if isinstance(x, FeatureSet)]
-            if len(feature_sets) < 2:
+            if len(features) < 2 or len(features) != len(inputs):
                 raise SkipStep("feature fusion needs at least two FeatureSets")
-            n = feature_sets[0].X.shape[0]
-            if any(fs.X.shape[0] != n for fs in feature_sets):
-                raise SkipStep("feature blocks have different sample counts")
-            X = np.concatenate([fs.X for fs in feature_sets], axis=1)
+            keys = _check_alignment(features, signal_ids)
+            X = np.concatenate([fs.X for fs in features], axis=1)
             names = []
-            for fs in feature_sets:
-                names.extend(fs.feature_names)
+            for i, fs in enumerate(features):
+                prefix = params.get("prefix", "")
+                if synchronized or prefix:
+                    prefix += str(signal_ids[i] or i) + ":"
+                names.extend(prefix + name for name in fs.feature_names)
             fused = FeatureSet(
-                X=X,
-                feature_names=names,
-                y=feature_sets[0].y,
-                groups=feature_sets[0].groups,
-                sample_ids=list(feature_sets[0].sample_ids),
-                modality="MULTIMODAL",
-                metadata={"fusion": "feature_concat", "n_blocks": len(feature_sets)},
+                X=X, feature_names=names, y=features[0].y, groups=features[0].groups,
+                sample_ids=list(features[0].sample_ids), modality="MULTIMODAL",
+                metadata={**features[0].metadata, "fusion": "feature_concat",
+                          "n_blocks": len(features), "alignment_keys": keys,
+                          "signal_ids": signal_ids},
             )
             return ModuleResult(outputs={"fused": fused}, metrics={"n_features": X.shape[1]})
-        models = [x for x in items if isinstance(x, ModelResult) and x.probabilities is not None]
-        if len(models) < 2:
-            raise SkipStep("late fusion needs at least two models with probabilities")
-        n = models[0].probabilities.shape[0]
-        if any(m.probabilities.shape[0] != n for m in models):
-            raise SkipStep("model probability rows are not aligned")
-        prob = np.mean([m.probabilities for m in models], axis=0)
+        models = [x for x in inputs.values() if isinstance(x, ModelResult)]
+        if len(models) < 2 or len(inputs) != len(models) + len(features):
+            raise SkipStep("late fusion needs at least two classification models")
+        if features:
+            if len(features) != len(models):
+                raise SkipStep("late fusion needs one feature block for each model")
+            keys = _check_alignment(features, signal_ids)
+            for i in range(len(models)):
+                fs, model = inputs.get(f"features_{i}"), inputs.get(f"model_{i}")
+                if not isinstance(fs, FeatureSet) or not isinstance(model, ModelResult) or fs.y is None:
+                    raise SkipStep("missing paired labels or model in late fusion")
+                if (model.metadata.get("y_true") != [str(y) for y in fs.y]
+                        or model.metadata.get("feature_names") != fs.feature_names):
+                    raise SkipStep("fold predictions do not match their feature block")
+        else:
+            keys = models[0].metadata.get("sample_ids")
+            if (not isinstance(keys, list) or not keys or any(not isinstance(k, str) or not k for k in keys)
+                    or len(set(keys)) != len(keys)
+                    or any(model.metadata.get("sample_ids") != keys for model in models)):
+                raise SkipStep("late fusion requires matching unique sample IDs")
         labels = models[0].classes
+        for model in models:
+            p = model.probabilities
+            if (model.task != "classification" or len(labels) < 2 or model.classes != labels
+                    or p is None or p.shape != (len(keys), len(labels))
+                    or not np.isfinite(p).all() or (p < 0).any() or not np.allclose(p.sum(axis=1), 1)):
+                raise SkipStep("late fusion needs valid probabilities and identical class order")
+        prob = np.mean([m.probabilities for m in models], axis=0)
         preds = np.asarray(labels)[np.argmax(prob, axis=1)]
         fused = ModelResult(
             task="classification",
@@ -86,7 +151,7 @@ class MultimodalFusion(BaseCapability):
             predictions=preds,
             probabilities=prob,
             classes=list(labels),
-            metadata={"fusion": "late_probability_average", "n_models": len(models)},
+            metadata={"fusion": "late_probability_average", "n_models": len(models), "sample_ids": keys},
         )
         return ModuleResult(outputs={"fused": fused}, metrics={"n_models": len(models)})
 
@@ -95,7 +160,7 @@ class MultimodalFusion(BaseCapability):
 class DLAugment(BaseCapability):
     spec = CapabilitySpec(
         name="dl.augment",
-        version="1.0.0",
+        version="1.1.0",
         title="EEG/EMG/ECG 数据增强",
         description="时间平移、幅值缩放、高斯噪声、通道 dropout，用于小样本训练。",
         stage="dl",
@@ -122,7 +187,13 @@ class DLAugment(BaseCapability):
         copies = int(params.get("copies", 1))
         data = np.repeat(epochs.data, copies, axis=0)
         labels = None if epochs.labels is None else np.repeat(epochs.labels, copies)
-        ids = epochs.sample_ids * copies
+        ids = [sid for sid in epochs.sample_ids for _ in range(copies)]
+        metadata = {**epochs.metadata, "augmentation": params}
+        for key in ("subject_ids", "session_ids", "groups", "start_samples", "start_times_s",
+                    "intervals_s", "window_intervals_s"):
+            value = metadata.get(key)
+            if isinstance(value, (list, tuple, np.ndarray)) and len(value) == epochs.n_epochs:
+                metadata[key] = np.repeat(value, copies, axis=0).tolist()
         shift = int(params.get("shift", 0))
         if shift > 0:
             for i in range(len(data)):
@@ -145,7 +216,7 @@ class DLAugment(BaseCapability):
             labels=labels,
             sample_ids=ids,
             modality=epochs.modality,
-            metadata={**epochs.metadata, "augmentation": params},
+            metadata=metadata,
         )
         return ModuleResult(outputs={"epochs": out}, metrics={"n_epochs": out.n_epochs})
 
@@ -154,7 +225,7 @@ class DLAugment(BaseCapability):
 class DomainAdaptation(BaseCapability):
     spec = CapabilitySpec(
         name="dl.domain_adapt",
-        version="1.0.0",
+        version="1.1.0",
         title="CORAL 域适应",
         description="对源/目标特征做 CORAL 协方差对齐，减小跨受试者/设备分布漂移。",
         stage="dl",
@@ -175,16 +246,18 @@ class DomainAdaptation(BaseCapability):
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         source = as_features(inputs["source"])
         target = as_features(inputs["target"])
-        if source.X.shape[1] != target.X.shape[1]:
-            raise SkipStep("source/target feature dimensions differ")
+        if not source.feature_names or source.feature_names != target.feature_names:
+            raise SkipStep("source/target feature names or order differ")
+        if any(len(fs.X) < 2 or not np.isfinite(fs.X).all() for fs in (source, target)):
+            raise SkipStep("CORAL needs at least two rows of finite features per domain")
         lam = float(params.get("regularization", 1e-5))
         Cs = np.cov(source.X, rowvar=False) + lam * np.eye(source.X.shape[1])
         Ct = np.cov(target.X, rowvar=False) + lam * np.eye(target.X.shape[1])
         vals_s, vecs_s = np.linalg.eigh(Cs)
         vals_t, vecs_t = np.linalg.eigh(Ct)
-        Ws = vecs_s @ np.diag(np.maximum(vals_s, 1e-9) ** -0.5) @ vecs_s.T
-        Wt = vecs_t @ np.diag(np.maximum(vals_t, 1e-9) ** 0.5) @ vecs_t.T
-        aligned = (target.X - np.mean(target.X, axis=0)) @ Ws @ Wt + np.mean(source.X, axis=0)
+        whiten_target = vecs_t @ np.diag(np.maximum(vals_t, 1e-9) ** -0.5) @ vecs_t.T
+        color_source = vecs_s @ np.diag(np.maximum(vals_s, 1e-9) ** 0.5) @ vecs_s.T
+        aligned = (target.X - np.mean(target.X, axis=0)) @ whiten_target @ color_source + np.mean(source.X, axis=0)
         fs = FeatureSet(
             X=aligned,
             feature_names=list(target.feature_names),
@@ -201,7 +274,7 @@ class DomainAdaptation(BaseCapability):
 class SelfSupervised(BaseCapability):
     spec = CapabilitySpec(
         name="dl.self_supervised",
-        version="1.0.0",
+        version="1.1.0",
         title="自监督掩码表征（线性）",
         description="随机遮挡时间点后做 PCA/线性重建，输出无标签表征；轻量 SSL 基线。",
         stage="dl",
@@ -222,9 +295,15 @@ class SelfSupervised(BaseCapability):
 
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         epochs = as_epochs(inputs["epochs"])
+        if epochs.n_epochs < 3 or epochs.data.shape[1] * epochs.data.shape[2] < 2:
+            raise SkipStep("masked PCA needs at least three epochs and two features")
         X = finite(epochs.data).reshape(epochs.n_epochs, -1)
-        rng = np.random.default_rng(int(params.get("random_state", ctx.seed)))
+        seed = int(params.get("random_state", ctx.seed))
+        rng = np.random.default_rng(seed)
         mask = rng.random(X.shape) < float(params.get("mask_ratio", 0.2))
+        # Keep one observation in each otherwise entirely masked column.
+        missing = np.flatnonzero(mask.all(axis=0))
+        mask[rng.integers(epochs.n_epochs, size=len(missing)), missing] = False
         Xm = X.copy()
         Xm[mask] = np.nan
         # Impute masked entries with column means, then PCA representation.
@@ -235,14 +314,16 @@ class SelfSupervised(BaseCapability):
         from sklearn.preprocessing import StandardScaler
 
         n_comp = min(int(params.get("n_components", 16)), X.shape[0] - 1, X.shape[1])
-        Z = PCA(n_components=max(2, n_comp), random_state=ctx.seed).fit_transform(StandardScaler().fit_transform(Xm))
+        Z = PCA(n_components=n_comp, random_state=seed).fit_transform(StandardScaler().fit_transform(Xm))
+        metadata, groups = feature_metadata_from_epochs(epochs)
         fs = FeatureSet(
             X=Z,
             feature_names=[f"ssl_pc{i + 1}" for i in range(Z.shape[1])],
             y=epochs.labels,
             sample_ids=list(epochs.sample_ids),
             modality=epochs.modality,
-            metadata={"method": "masked_linear_autoencoder", "mask_ratio": params.get("mask_ratio", 0.2)},
+            groups=groups,
+            metadata={**metadata, "method": "masked_linear_autoencoder", "mask_ratio": params.get("mask_ratio", 0.2)},
         )
         return ModuleResult(outputs={"features": fs}, metrics={"n_components": Z.shape[1]})
 

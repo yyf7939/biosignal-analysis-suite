@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from .selection import electrical_goal, goal_parts, mentions
 from .contracts import AnalysisRequest, SpectralResult
 
 BACKGROUND = "background"
@@ -56,7 +57,6 @@ def _band_mean(spectral: SpectralResult, band: str) -> tuple[float, list[str]]:
 
 def _is_paired_request(request: AnalysisRequest, tasks: set[str]) -> bool:
     """Paired intent is explicit; do not silently infer from an empty task set."""
-    has_explicit_targets = bool((request.metadata or {}).get("paired_analysis"))
     target_tasks = {BACKGROUND, ARITHMETIC} & tasks
     has_labeled_eeg = any(
         str((record.modality_hint or (record.metadata or {}).get("modality") or "")).strip().upper() == "EEG"
@@ -65,12 +65,21 @@ def _is_paired_request(request: AnalysisRequest, tasks: set[str]) -> bool:
     )
     if not target_tasks or not has_labeled_eeg:
         return False
-    flag = bool((request.metadata or {}).get("paired_analysis"))
-    goal = str(request.goal or "").lower()
-    goal_paired = "配对" in goal or ("心算" in goal and "背景" in goal) or (
-        "arithmetic" in goal and "background" in goal
+    meta = request.metadata or {}
+    goal, excluded = goal_parts(electrical_goal(request.goal))
+    if "配对" in excluded or mentions(excluded, "paired"):
+        return False
+    if "paired_analysis" in meta:
+        return bool(meta["paired_analysis"])
+    cfg = meta.get("eeg_optional") or {}
+    if isinstance(cfg, dict):
+        max_t = cfg.get("max_t") or cfg.get("max-t")
+        if isinstance(max_t, dict) and max_t.get("contrast"):
+            return True
+    return "配对" in goal or (mentions(goal, "paired") and len(target_tasks) == 2) or (
+        ("心算" in goal and "背景" in goal or "arithmetic" in goal and "background" in goal)
+        and any(word in goal for word in ("比较", "对比", "差异", "compare", "contrast", "difference"))
     )
-    return bool(has_explicit_targets or flag or goal_paired or target_tasks == {BACKGROUND, ARITHMETIC})
 
 
 def is_paired_request(request: AnalysisRequest) -> bool:

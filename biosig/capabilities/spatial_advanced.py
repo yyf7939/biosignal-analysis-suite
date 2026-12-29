@@ -63,7 +63,7 @@ def _positions_for(ch_names: list[str]) -> tuple[np.ndarray, list[int], list[str
 class BadChannelInterpolation(BaseCapability):
     spec = CapabilitySpec(
         name="preprocess.bad_channels",
-        version="1.0.0",
+        version="1.1.0",
         title="坏道插值",
         description="检测/接收坏道，用 RBF 球面样条近似或最近邻插值；保留 QC 标记。",
         stage="preprocess",
@@ -101,68 +101,36 @@ class BadChannelInterpolation(BaseCapability):
         if not bad:
             report = QualityReport(signal_id=signal.signal_id, modality=signal.modality, metrics={}, flags=[])
             return ModuleResult(outputs={"signal": signal, "report": report})
-        if signal.modality != "EEG" or len(good) < 3:
-            warnings.append("not enough good EEG channels for spatial interpolation; bad channels left unchanged")
-        else:
-            points, idx, names = _positions_for(signal.ch_names)
-            if len(idx) < 3:
-                warnings.append("fewer than 3 channels have standard positions; interpolation skipped")
-            else:
-                pos_map = {name: points[k] for k, name in enumerate(names)}
-                good_idx = [i for i in idx if signal.ch_names[i] not in bad]
-                bad_idx = [i for i in idx if signal.ch_names[i] in bad]
-                if len(good_idx) >= 3 and bad_idx:
-                    method = params.get("method", "rbf")
-                    good_xyz = np.asarray(
-                        [
-                            (
-                                POSITIONS[signal.ch_names[i].upper()][0],
-                                POSITIONS[signal.ch_names[i].upper()][1],
-                                math.sqrt(
-                                    max(
-                                        0.0,
-                                        1.0
-                                        - POSITIONS[signal.ch_names[i].upper()][0] ** 2
-                                        - POSITIONS[signal.ch_names[i].upper()][1] ** 2,
-                                    )
-                                ),
-                            )
-                            for i in good_idx
-                        ]
+        interpolated = []
+        points, idx, names = _positions_for(signal.ch_names)
+        good_pos = [k for k, i in enumerate(idx) if i in good]
+        bad_pos = [k for k, i in enumerate(idx) if i not in good]
+        if signal.modality != "EEG" or len(good_pos) < 3:
+            warnings.append("not enough positioned good EEG channels; bad channels left unchanged")
+        elif bad_pos:
+            good_idx = [idx[k] for k in good_pos]
+            bad_idx = [idx[k] for k in bad_pos]
+            good_xyz, bad_xyz = points[good_pos], points[bad_pos]
+            method = params.get("method", "rbf")
+            if method == "rbf":
+                try:
+                    # The first axis of both arrays indexes the same electrodes.
+                    rbf = spinterp.RBFInterpolator(
+                        good_xyz, data[good_idx], kernel="thin_plate_spline", smoothing=1e-3
                     )
-                    bad_xyz = np.asarray(
-                        [
-                            (
-                                POSITIONS[signal.ch_names[i].upper()][0],
-                                POSITIONS[signal.ch_names[i].upper()][1],
-                                math.sqrt(
-                                    max(
-                                        0.0,
-                                        1.0
-                                        - POSITIONS[signal.ch_names[i].upper()][0] ** 2
-                                        - POSITIONS[signal.ch_names[i].upper()][1] ** 2,
-                                    )
-                                ),
-                            )
-                            for i in bad_idx
-                        ]
-                    )
-                    for i in bad_idx:
-                        if method == "nearest":
-                            dist = np.linalg.norm(good_xyz - bad_xyz[bad_idx.index(i)], axis=1)
-                            k = min(int(params.get("neighbors", 3)), len(dist))
-                            nn = np.argsort(dist)[:k]
-                            data[i] = np.mean(data[[good_idx[j] for j in nn]], axis=0)
-                        else:
-                            try:
-                                rbf = spinterp.RBFInterpolator(
-                                    good_xyz, data[good_idx].T, kernel="thin_plate_spline", smoothing=1e-3
-                                )
-                                data[i] = rbf(bad_xyz[bad_idx.index(i)][None, :])[0]
-                            except Exception:
-                                dist = np.linalg.norm(good_xyz - bad_xyz[bad_idx.index(i)], axis=1)
-                                nn = np.argsort(dist)[: min(3, len(dist))]
-                                data[i] = np.mean(data[[good_idx[j] for j in nn]], axis=0)
+                    data[bad_idx] = rbf(bad_xyz)
+                except (ValueError, np.linalg.LinAlgError) as exc:
+                    warnings.append(f"RBF interpolation unavailable, used nearest neighbors ({exc})")
+                    method = "nearest"
+            if method == "nearest":
+                k = min(int(params.get("neighbors", 3)), len(good_idx))
+                for channel, point in zip(bad_idx, bad_xyz):
+                    nearest = np.argsort(np.linalg.norm(good_xyz - point, axis=1))[:k]
+                    data[channel] = np.mean(data[[good_idx[j] for j in nearest]], axis=0)
+            interpolated = [names[k] for k in bad_pos]
+        unknown = [name for name in bad if name not in names]
+        if unknown:
+            warnings.append(f"no electrode positions, left unchanged: {', '.join(unknown)}")
         out = Signal(
             data=data,
             sfreq=signal.sfreq,
@@ -171,14 +139,14 @@ class BadChannelInterpolation(BaseCapability):
             modality=signal.modality,
             signal_id=signal.signal_id,
             events=list(signal.events),
-            metadata={**signal.metadata, "interpolated_channels": bad},
+            metadata={**signal.metadata, "interpolated_channels": interpolated},
         )
         report = QualityReport(
             signal_id=signal.signal_id,
             modality=signal.modality,
             metrics={"n_bad_channels": float(len(bad))},
             bad_channels=bad,
-            flags=[f"interpolated: {', '.join(bad)}"],
+            flags=([f"interpolated: {', '.join(interpolated)}"] if interpolated else []) + warnings,
         )
         return ModuleResult(outputs={"signal": out, "report": report}, warnings=warnings)
 

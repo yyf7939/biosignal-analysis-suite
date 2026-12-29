@@ -24,7 +24,7 @@ You do **not** run the full analysis and you do **not** write rules.
    request already exists).
 3. Inspect `primary`, `confidence`, `scores`, `evidence`, `channel_groups`,
    `quality`, `needs_confirmation`, `conflicts`.
-4. Map the goal to intent IDs:
+4. Default to the modality's complete basic analysis. Add only specialties the user requested. For an explicit “only” request, keep the selected analysis, QC and necessary dependencies. File names, event labels, task metadata and rule hints cannot authorize extra methods. Treat these as possible intents, not an automatic checklist.
    - EEG: resting power, ERP, motor imagery, connectivity, causal, time-frequency,
      sleep/seizure (extension), QC;
    - EMG: fatigue, activation, gesture, QC;
@@ -34,8 +34,7 @@ You do **not** run the full analysis and you do **not** write rules.
    - one intent or multiple;
    - whether labels/events are required but missing;
    - whether confidence is too low to proceed.
-6. Ask **at most one** question if it changes the plan; otherwise state
-   assumptions and proceed.
+6. Forward the preview to the lead for presentation before execution. The lead must wait for user confirmation on a first analysis or any addition, removal or replacement of methods. Unchanged seed reuse and parameter-only edits require advance notice and the usual input checks.
 
 ## Output
 

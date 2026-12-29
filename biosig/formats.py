@@ -58,10 +58,14 @@ def read_edf(path: str | Path, record: SignalRecord | None = None) -> tuple[Sign
     samples_per_record = [s["samples_per_record"] for s in header["signals"]]
     signals = header["signals"]
 
-    if n_records <= 0:
-        # Some files use -1 for unknown; derive from payload.
-        bytes_per_record = sum(samples_per_record) * (3 if is_bdf else 2)
-        n_records = max(1, (len(raw) - data_start) // max(1, bytes_per_record))
+    if min(samples_per_record) <= 0:
+        raise FormatError("invalid samples per record")
+    bytes_per_record = sum(samples_per_record) * (3 if is_bdf else 2)
+    available, remainder = divmod(len(raw) - data_start, bytes_per_record)
+    if n_records == -1 and not remainder:
+        header["n_records"] = n_records = available
+    if n_records <= 0 or available < n_records:
+        raise FormatError("invalid or truncated EDF/BDF data records")
 
     total_samples = [int(samples_per_record[i] * n_records) for i in range(n_signals)]
     arrays = [np.empty(total, dtype=np.float64) for total in total_samples]
@@ -73,8 +77,6 @@ def read_edf(path: str | Path, record: SignalRecord | None = None) -> tuple[Sign
             nbytes = n * width
             chunk = raw[offset : offset + nbytes]
             offset += nbytes
-            if len(chunk) < nbytes:
-                break
             if is_bdf:
                 digital = _decode_bdf24(chunk, n)
             else:
@@ -88,7 +90,7 @@ def read_edf(path: str | Path, record: SignalRecord | None = None) -> tuple[Sign
     kept = []
     for i, sig in enumerate(signals):
         label = sig["label"].strip()
-        if label.lower().startswith("edf annotations"):
+        if label.lower().startswith(("edf annotations", "bdf annotations")):
             continue
         kept.append(i)
         ch_names.append(normalize_channel_name(label) or f"CH{i + 1}")
@@ -258,7 +260,7 @@ def _parse_edf_annotations(raw: bytes, header: dict[str, Any], data_start: int, 
     """Parse EDF+ TAL annotations if an annotation channel is present."""
     ann_idx = None
     for i, sig in enumerate(header["signals"]):
-        if sig["label"].strip().lower().startswith("edf annotations"):
+        if sig["label"].strip().lower().startswith(("edf annotations", "bdf annotations")):
             ann_idx = i
             break
     if ann_idx is None:
@@ -434,13 +436,22 @@ def _events_from_json(payload: Any) -> list[Event]:
 
 def _normalize_unit(unit: str) -> str:
     u = (unit or "uV").strip()
-    if u in {"µV", "uV", "UV", "microV", "microvolt"}:
+    if u in {"µV", "μV", "uV", "UV", "microV", "microvolt"}:
         return "uV"
     if u in {"mV", "milliV", "millivolt"}:
         return "mV"
     if u in {"V", "volt"}:
         return "V"
     return u or "uV"
+
+
+def microvolt_factor(unit: str) -> float:
+    """Multiplier for comparing voltage amplitudes with microvolt thresholds."""
+    scale = {"uV": 1., "mV": 1e3, "V": 1e6, "nV": 1e-3}
+    normalized = _normalize_unit(unit)
+    if normalized not in scale:
+        raise ValueError(f"cannot compare {unit!r} with a microvolt threshold")
+    return scale[normalized]
 
 
 def _common_unit(units: Iterable[str]) -> str:
@@ -921,16 +932,27 @@ def read_bids(path: str | Path, record: SignalRecord | None = None) -> tuple[lis
         meta["channels"] = ch_meta
     if events.exists():
         rows = _read_tsv(events)
-        signal.events = [
-            Event(
-                onset=float(row.get("onset", 0)),
-                duration=float(row.get("duration", 0) or 0),
-                label=str(row.get("trial_type", row.get("value", ""))),
+        signal.events = []
+        for line, row in enumerate(rows, 2):
+            duration_text = (row.get("duration") or "").strip()
+            unknown = duration_text.lower() in {"", "n/a"}
+            try:
+                onset = float(row.get("onset") or "")
+                duration = 0.0 if unknown else float(duration_text)
+                if not math.isfinite(onset) or not math.isfinite(duration) or duration < 0:
+                    raise ValueError
+            except ValueError as exc:
+                raise FormatError(f"{events.name}:{line}: invalid onset or duration") from exc
+            label = (row.get("trial_type") or "").strip()
+            if label.lower() in {"", "n/a"}:
+                label = (row.get("value") or "").strip()
+            signal.events.append(Event(
+                onset=onset, duration=duration,
+                label="" if label.lower() == "n/a" else label,
                 value=row.get("value"),
-                metadata={k: v for k, v in row.items() if k not in {"onset", "duration", "trial_type", "value"}},
-            )
-            for row in rows
-        ]
+                metadata={**{k: v for k, v in row.items() if k not in {"onset", "duration", "trial_type", "value"}},
+                          **({"duration_unknown": True} if unknown else {})},
+            ))
     if participants:
         subject = _subject_from_path(target)
         row = participants.get(subject, {})
@@ -1020,5 +1042,5 @@ def _subject_from_path(path: Path) -> str:
 
 
 def _read_tsv(path: Path) -> list[dict[str, str]]:
-    with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
+    with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as fh:
         return list(csv.DictReader(fh, delimiter="\t"))

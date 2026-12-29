@@ -14,6 +14,8 @@ from typing import Any
 import numpy as np
 
 from .figure_rules import capture
+from . import seeds
+from .extension import bind_extension, restore_extension
 from .artifacts import ArtifactStore, EventLogger
 from .contracts import (
     AnalysisRequest,
@@ -31,6 +33,7 @@ from .contracts import (
     StepRecord,
     StreamDecision,
     checksum,
+    new_id,
     jsonable,
     utc_now,
 )
@@ -50,6 +53,7 @@ from .persistence import (
     open_resume_directory,
 )
 from .provenance import collect_run_provenance
+from .reproduction import execution_identity, freeze_run, replay_settings, verify_settings
 from .registry import CapabilityRegistry, get_registry
 from .rules.engine import RuleEngine, RuleEffectSet, SelectionContext
 from .rules.store import RuleStore, RulesetSnapshot
@@ -103,7 +107,11 @@ class Orchestrator:
         self.registry = registry or get_registry()
         self.rule_store = rule_store or RuleStore()
 
-    def plan_only(self, request: AnalysisRequest, run_id: str | None = None) -> tuple[AnalysisPlan, LoadedDataset, dict[str, RuleEffectSet]]:
+    def plan_only(
+        self, request: AnalysisRequest, run_id: str | None = None, *,
+        snapshot: RulesetSnapshot | None = None, record_conflicts: bool = True,
+        protocol: dict | None = None,
+    ) -> tuple[AnalysisPlan, LoadedDataset, dict[str, RuleEffectSet]]:
         run_id = run_id or f"plan_{int(time.time())}"
         dataset = load_request(request)
         identification = identify(
@@ -149,15 +157,9 @@ class Orchestrator:
             if decision:
                 signal.modality = decision.primary
         hints = list(request.intent_hints)
-        task_hint = request.metadata.get("task") or request.metadata.get("bids_task")
-        if task_hint:
-            hints.append(str(task_hint))
-        for signal in signals:
-            signal_task = (getattr(signal, "metadata", {}) or {}).get("task")
-            if signal_task:
-                hints.append(str(signal_task))
-        intents = resolve_intents(request.goal, [s.modality for s in signals], hints)
-        snapshot = self.rule_store.load_active()
+        intents = (seeds.fixed_intents(protocol, request) if protocol else
+                   resolve_intents(request.goal, [s.modality for s in signals], hints))
+        snapshot = snapshot or self.rule_store.load_active()
         effects_by_signal: dict[str, RuleEffectSet] = {}
         for signal in signals:
             decision = next((d for d in identification.streams if d.signal_id == signal.signal_id), None)
@@ -178,9 +180,23 @@ class Orchestrator:
                 dataset_tags=list(request.metadata.get("dataset_tags", [])),
                 user_constraints=request.constraints,
             )
-            effects_by_signal[signal.signal_id] = RuleEngine(snapshot, self.rule_store).evaluate(context)
+            effects_by_signal[signal.signal_id] = RuleEngine(snapshot, self.rule_store if record_conflicts else None).evaluate(context)
+        # Apply explicit filter ranges through the same parameter merge as rules.
+        bands = request.metadata.get("bandpass", {})
+        if not isinstance(bands, dict) or set(bands) - {sig.modality for sig in signals}:
+            raise ValueError("bandpass 应按本批实际信号类型指定频率上下限")
+        for sig in signals:
+            if sig.modality == "FNIRS" or sig.modality not in bands:
+                continue
+            pair = bands[sig.modality]
+            if (not isinstance(pair, list) or len(pair) != 2
+                    or not all(type(v) in (float, int) for v in pair)
+                    or not 0 < pair[0] < pair[1] < sig.sfreq / 2):
+                raise ValueError(f"{sig.signal_id}: bandpass 需满足 0 < 下限 < 上限 < 采样率的一半")
+            params = effects_by_signal[sig.signal_id].params.setdefault("filter.bandpass", {})
+            params.update(l_freq=float(pair[0]), h_freq=float(pair[1]))
         selector = MethodSelector(self.registry, snapshot, effects_by_signal)
-        plan = selector.select(request, identification, intents, {s.signal_id: s for s in signals})
+        plan = selector.select(request, identification, intents, {s.signal_id: s for s in signals}, protocol=protocol)
         plan.warnings.extend(dataset.warnings)
         for signal in signals:
             decision = next((d for d in identification.streams if d.signal_id == signal.signal_id), None)
@@ -199,11 +215,56 @@ class Orchestrator:
         fail_fast: bool = False,
         trusted_model_paths: list[str] | None = None,
         runs_dir: str | Path | None = None,
+        *,
+        _reference: dict[str, Any] | None = None,
+        _extend: bool = False,
+        _seed: dict | None = None,
+        _changed: bool = False,
+        _label_report: dict | None = None,
+        _review=None,
     ) -> RunResult:
         started = time.time()
         started_at = utc_now()
         trusted_inputs = _normalise_trusted_model_inputs(trusted_model_paths)
         trusted_fingerprints = _trusted_model_fingerprints(trusted_inputs)
+        # Plan and verify input identity before creating files or executing any step.
+        run_id = run_id or (Path(workdir).name if workdir else new_id("run"))
+        protocol = _seed
+        if _seed:
+            snapshot, route_id = seeds.pinned_rules(self.rule_store, _seed, started_at), _seed["code"]
+        else:
+            snapshot, route_id = replay_settings(self.rule_store, _reference, run_id, started_at)
+            if _review and not _reference and snapshot.activation.get("stage") == "canary":
+                route_id = request.request_id
+            if _reference and _reference.get("seed_bound"):
+                protocol = seeds.validate(_reference["analysis_seed"])
+        plan, dataset, _effects = self.plan_only(
+            request, run_id=route_id, snapshot=snapshot, protocol=protocol,
+            record_conflicts=_reference is None and not protocol,
+        )
+        provenance, provenance_sha256 = collect_run_provenance(
+            request,
+            dataset,
+            snapshot.version,
+            snapshot.hash,
+        )
+        if _extend:
+            bind_extension(_reference, _plan_from_dict(_reference["plan"]), request, plan, dataset, provenance)
+        elif _reference is not None:
+            restore_extension(plan, _reference)
+        if _reference and not _extend:
+            _label_report = _reference["plan"].get("metadata", {}).get("label_alignment")
+        if _label_report:
+            plan.metadata["label_alignment"] = _label_report
+        analysis_seed = seeds.bind(
+            plan, dataset, request, snapshot, route_id, seed=protocol, changed=_changed,
+        )
+        if _review is not None:
+            _review(analysis_seed, request, provenance, plan)
+        if "external_validate" in plan.metadata.get("signal_methods", {}):
+            declared = Path(request.metadata["external_model_path"]).expanduser().resolve(strict=True)
+            if declared not in {Path(p) for p in trusted_inputs}:
+                raise OrchestrationError("外部验证须通过 --trust-model 单独授权声明的模型文件")
         try:
             run_dir, run_id = create_run_directory(
                 workdir=workdir,
@@ -218,14 +279,6 @@ class Orchestrator:
         except LockError as exc:
             raise OrchestrationError(str(exc)) from exc
         try:
-            plan, dataset, _effects = self.plan_only(request, run_id=run_id)
-            snapshot = self.rule_store.load_active()
-            provenance, provenance_sha256 = collect_run_provenance(
-                request,
-                dataset,
-                snapshot.version,
-                snapshot.hash,
-            )
             logger = EventLogger(run_dir)
             store = ArtifactStore(run_dir)
             ctx = self._make_context(
@@ -266,6 +319,11 @@ class Orchestrator:
                 notes=notes,
                 started_at=started_at,
             )
+            state["routing_id"] = route_id
+            state["analysis_seed"] = analysis_seed
+            state["seed_bound"] = bool(protocol)
+            if _reference is not None and not _extend:
+                verify_settings(_reference, state)
             store.write_json("run_state.json", state)
             try:
                 return self._execute_run(
@@ -352,14 +410,30 @@ class Orchestrator:
             if int(stored_request.seed) != int(state.get("config", {}).get("seed", stored_request.seed)):
                 raise ResumeError("random seed does not match the original run")
 
-            plan, dataset, _effects = self.plan_only(stored_request, run_id=state["run_id"])
-            snapshot = self.rule_store.load_active()
+            protocol = seeds.validate(state["analysis_seed"]) if state.get("seed_bound") else None
+            if protocol or state["plan"].get("metadata", {}).get("extension"):
+                snapshot, _ = replay_settings(self.rule_store, state, state["run_id"], state["started_at"])
+            else:
+                snapshot = self.rule_store.load_active()
+                snapshot.evaluated_at = state.get("evaluated_at")
+            plan, dataset, _effects = self.plan_only(
+                stored_request, run_id=state.get("routing_id", state["run_id"]), snapshot=snapshot,
+                protocol=protocol,
+            )
             provenance, provenance_sha256 = collect_run_provenance(
                 stored_request,
                 dataset,
                 snapshot.version,
                 snapshot.hash,
             )
+            restore_extension(plan, state)
+            audit = state["plan"].get("metadata", {}).get("label_alignment")
+            if audit:
+                plan.metadata["label_alignment"] = audit
+            if state.get("analysis_seed"):
+                regenerated = seeds.bind(plan, dataset, stored_request, snapshot, state["routing_id"], seed=protocol)
+                if regenerated != state["analysis_seed"]:
+                    raise ResumeError("analysis seed changed")
             self._validate_resume_state(
                 state,
                 run_dir=run_dir,
@@ -509,6 +583,9 @@ class Orchestrator:
             "plan": plan.to_dict(),
             "plan_sha256": _plan_identity(plan),
             "rules": {"version": snapshot.version, "hash": snapshot.hash},
+            "activation": snapshot.activation,
+            "evaluated_at": snapshot.evaluated_at,
+            "execution": execution_identity(),
             "provenance": provenance,
             "provenance_sha256": provenance_sha256,
             "environment": _environment(),
@@ -552,6 +629,12 @@ class Orchestrator:
         ctx.metadata["executed_step_ids"] = [
             step.step_id for step in plan.steps if records[step.step_id].status == "success"
         ]
+        # Rebuild from restored records too, so a resumed report retains
+        # warnings for steps whose outputs came from a checkpoint.
+        passthrough_warnings = ctx.metadata["passthrough_warnings"] = {
+            r.step_id: r.warnings for r in records.values()
+            if r.status == "success" and r.metrics.get("fallback") == "passthrough"
+        }
         ctx.metadata["skipped_capabilities"] = [
             step.capability for step in plan.steps if records[step.step_id].status == "skipped"
         ]
@@ -564,7 +647,13 @@ class Orchestrator:
         status = "failed" if any(r.status == "failed" for r in records.values()) else "success"
         prefix_open = True
 
+        occurrences: dict[str, int] = {}
         for step in plan.steps:
+            # Several records can each train the same model. Keep deterministic
+            # per-step filenames, including when earlier steps were resumed.
+            ordinal = occurrences.get(step.capability, 0) + 1
+            occurrences[step.capability] = ordinal
+            ctx.metadata["output_suffix"] = f"_{ordinal}" if ordinal > 1 else ""
             record = records[step.step_id]
             if step.step_id in skip_ids:
                 continue
@@ -598,6 +687,8 @@ class Orchestrator:
                 record.status = "success"
                 record.metrics = result.metrics
                 record.warnings = result.warnings
+                if result.metrics.get("fallback") == "passthrough":
+                    passthrough_warnings[step.step_id] = result.warnings
                 record.outputs = {
                     port: (value.summary() if hasattr(value, "summary") else type(value).__name__)
                     for port, value in result.outputs.items()
@@ -719,6 +810,14 @@ class Orchestrator:
             provenance_sha256=provenance_sha256,
         )
         model_registry = list(ctx.metadata.get(MODEL_REGISTRY_KEY) or [])
+        if "label_alignment" in plan.metadata:
+            audit = plan.metadata["label_alignment"]
+            store.write_json("label_alignment.json", audit)
+            aliases = audit["approved_map"]
+            if any(aliases[k] for k in ("tasks", "events", "codes")):
+                store.write_json("approved_label_map.json", aliases)
+        if "extension" in plan.metadata:
+            store.write_json("extension.json", plan.metadata["extension"])
         state["phase"] = "ready_to_finalize"
         state["updated_at"] = utc_now()
         state["metadata"] = _state_metadata(ctx)
@@ -737,6 +836,10 @@ class Orchestrator:
         state["manifest_sha256"] = "sha256:" + file_sha256(manifest_path)
         state["results_sha256"] = "sha256:" + file_sha256(results_path)
         state["model_registry_sha256"] = "sha256:" + file_sha256(model_path)
+        if "execution" in state and status == "success" and delivery_status == "complete":
+            if state.get("analysis_seed"):
+                seeds.publish(store.workdir, state["analysis_seed"])
+            freeze_run(store.workdir, state)
         state["updated_at"] = utc_now()
         store.write_json("run_state.json", state)
         logger.log("run.end", status=status, elapsed_ms=manifest.elapsed_ms)
@@ -896,6 +999,8 @@ class Orchestrator:
             reject("ruleset version/hash changed")
         if [step.step_id for step in plan.steps] != list(state.get("step_ids") or []):
             reject("step ids/order changed")
+        if "execution" in state and state["execution"] != execution_identity():
+            reject("runtime code or dependencies changed")
         if state.get("environment") != _environment():
             reject("runtime environment/dependency versions changed")
         if not isinstance(state.get("steps"), dict):

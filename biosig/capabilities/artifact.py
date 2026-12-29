@@ -6,6 +6,8 @@ for low-channel-count recordings or when a rule avoids ICA.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 from scipy import stats as spstats
 
@@ -18,7 +20,7 @@ from .util import BaseCapability, as_signal, finite
 class ICAArtifactRemoval(BaseCapability):
     spec = CapabilitySpec(
         name="artifact.ica",
-        version="1.0.0",
+        version="1.0.1",
         title="ICA 伪迹去除",
         description="FastICA 分解，按峰度与参考导联相关筛选伪迹成分并重构。",
         stage="artifact",
@@ -50,6 +52,7 @@ class ICAArtifactRemoval(BaseCapability):
         if signal.n_channels < 3:
             raise SkipStep("ICA requires at least 3 channels")
         from sklearn.decomposition import FastICA
+        from sklearn.exceptions import ConvergenceWarning
 
         data = finite(signal.data)
         # Average-referenced EEG is rank-deficient; asking FastICA for more
@@ -57,17 +60,38 @@ class ICAArtifactRemoval(BaseCapability):
         effective_rank = int(np.linalg.matrix_rank(data - np.mean(data, axis=1, keepdims=True)))
         n_components = int(params.get("n_components") or min(signal.n_channels, 12))
         n_components = max(2, min(n_components, signal.n_channels, effective_rank))
+        max_iter = int(params.get("max_iter", 1000))
         ica = FastICA(
             n_components=n_components,
             random_state=int(params.get("random_state", ctx.seed)),
-            max_iter=int(params.get("max_iter", 1000)),
+            max_iter=max_iter,
             tol=1e-3,
             whiten="unit-variance",
         )
         try:
-            sources = ica.fit_transform(data.T).T
+            # A non-converged fit still returns sources. Never score or
+            # reconstruct them, even when the caller ignores sklearn warnings.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", ConvergenceWarning)
+                sources = ica.fit_transform(data.T).T
+        except ConvergenceWarning:
+            status = {"converged": False, "fallback": "passthrough", "max_iter": max_iter}
+            return ModuleResult(
+                outputs={
+                    "signal": signal,
+                    "components": {
+                        **status, "n_components": n_components, "removed_components": [],
+                        "kurtosis": [], "scores": [],
+                    },
+                },
+                metrics={**status, "removed_components": 0},
+                warnings=[
+                    f"{signal.signal_id}：FastICA 未收敛（迭代上限 {max_iter} 次），"
+                    "未剔除任何成分。后续分析使用进入 ICA 前的信号，伪迹可能仍存在。"
+                ],
+            )
         except Exception as exc:
-            raise SkipStep(f"ICA did not converge: {exc}") from exc
+            raise SkipStep(f"ICA fit failed: {exc}") from exc
 
         kurt = spstats.kurtosis(sources, axis=1, fisher=True)
         refs = [c for c in params.get("reference_channels", []) if c in signal.ch_names]
@@ -113,6 +137,7 @@ class ICAArtifactRemoval(BaseCapability):
             },
         )
         summary = {
+            "converged": True,
             "n_components": n_components,
             "removed_components": removed,
             "kurtosis": [round(float(x), 3) for x in kurt],
@@ -120,7 +145,7 @@ class ICAArtifactRemoval(BaseCapability):
         }
         return ModuleResult(
             outputs={"signal": out, "components": summary},
-            metrics={"removed_components": len(removed)},
+            metrics={"converged": True, "removed_components": len(removed)},
             warnings=[] if removed else ["ICA found no component above the removal threshold"],
         )
 

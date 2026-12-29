@@ -256,6 +256,11 @@ class _CliFixture:
         return env
 
     def cli(self, *args: str, crash: str | None = None) -> subprocess.CompletedProcess[str]:
+        if args[0] == "run" and "--resume" not in args:
+            plan = self.cli("plan", "--request", args[args.index("--request") + 1], "--json")
+            if plan.returncode:
+                return plan
+            args = (*args, "--confirm-plan", json.loads(plan.stdout)["metadata"]["analysis_preview"]["confirmation_token"])
         if crash:
             return subprocess.run(
                 [sys.executable, "-c", _CRASH_INJECTION, crash, *args],

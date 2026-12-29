@@ -31,7 +31,7 @@ from ..contracts import (
     SpectralResult,
 )
 from ..registry import register
-from .timefreq import _band, _bands
+from .timefreq import _band, _bands, _relative_powers
 from .util import BaseCapability, as_epochs, as_signal, finite
 
 
@@ -646,6 +646,8 @@ class MultitaperDPSS(BaseCapability):
         metadata = {
             "method": "multitaper_dpss",
             "signal_id": signal.signal_id,
+            "modality": signal.modality,
+            "relative_band_power": _relative_powers(freqs, bands, band_power),
             "units": units,
             "psd_units": f"{units}^2/Hz",
             "bands": {name: list(value) for name, value in bands.items()},

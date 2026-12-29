@@ -163,6 +163,10 @@ class DeliveryStatusTests(unittest.TestCase):
         ]
         if strict:
             argv.append("--require-complete")
+        preview = io.StringIO()
+        with redirect_stdout(preview):
+            self.assertEqual(cli_main(["plan", "--request", argv[2], "--json"]), 0)
+        argv.extend(["--confirm-plan", json.loads(preview.getvalue())["metadata"]["analysis_preview"]["confirmation_token"]])
         stdout, stderr = io.StringIO(), io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(stderr):
             code = cli_main(argv)

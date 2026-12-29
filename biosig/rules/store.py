@@ -100,12 +100,13 @@ class RulesetSnapshot:
     activation: dict[str, Any]
     manifest: dict[str, Any]
     path: Path
+    evaluated_at: str | None = None
 
     def rule_map(self) -> dict[str, RuleRecord]:
         return {rule.rule_id: rule for rule in self.rules}
 
     def effective_rules(self, now: str | None = None) -> list[RuleRecord]:
-        now = now or utc_now()
+        now = now or self.evaluated_at or utc_now()
         result = []
         for rule in self.rules:
             if rule.status != "active":

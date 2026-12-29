@@ -1,8 +1,14 @@
 # 第三方数据、资源与依赖声明（Third-Party Notices）
 
-本文档说明 BioSignal Analysis Suite `0.2.0` 仓库中包含的公开第三方数据夹具、归属信息以及项目声明的 Python 运行与可选依赖范围。项目自身代码与文档遵循根目录 [LICENSE](LICENSE)（MIT License）。
+独立统计包 `packages/bsstats` 单独声明 NumPy、SciPy、pandas、openpyxl，绘图选配 Matplotlib，模型选配 statsmodels、lifelines、semopy 和 scikit-learn。此处仅声明依赖，没有随本次开发复制或分发这些第三方程序。具体版本约束见 [pyproject.toml](packages/bsstats/pyproject.toml)。构建离线分发包时需要逐个核对目标版本的许可、传递依赖和随附声明。
+
+本文档说明 BioSignal Analysis Suite `0.4.0` 仓库中包含的公开第三方数据夹具、归属信息以及项目声明的 Python 运行与可选依赖范围。项目自身代码与文档遵循根目录 [LICENSE](LICENSE)（MIT License）。
 
 ---
+
+### fNIRS 消光系数
+
+`biosig/capabilities/fnirs.py` 使用 [Scott Prahl 汇编的血红蛋白消光系数表](https://omlc.org/spectra/hemoglobin/summary.html) 中 650–950 nm 的数值，原始数据由 W. B. Gratzer 和 N. Kollias 提供。计算中将 M⁻¹ 换为 mM⁻¹。
 
 ## 1. 公开测试夹具：PhysioNet EEGMMIDB 1.0.0（ODC-By 1.0）
 
@@ -49,6 +55,8 @@
 - `scikit-learn >= 1.4`
 - `matplotlib >= 3.8`
 - `PyYAML >= 6.0`
+- `packaging >= 23.2`（独立包依赖解析）
+- `h5py >= 3.11`（SNIRF 的 HDF5 读取）
 
 ### 3.2 可选扩展依赖（`[project.optional-dependencies]`）
 

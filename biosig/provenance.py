@@ -20,12 +20,13 @@ from .contracts import AnalysisRequest, Signal, checksum, jsonable
 from .ingest import LoadedDataset
 
 PROVENANCE_SCHEMA_VERSION = "provenance/1"
-_ANNOTATION_ROLES = frozenset({"events_sidecar", "annotations", "events_tsv", "npy_sidecar"})
+_ANNOTATION_ROLES = frozenset({"events_sidecar", "annotations", "events_tsv", "npy_sidecar", "fnirs_sidecar"})
 _ANNOTATION_SOURCE_LABELS = {
     "events_sidecar": "edf_sidecar",
     "annotations": "wfdb_atr",
     "events_tsv": "bids_events_tsv",
     "npy_sidecar": "npy_sidecar",
+    "fnirs_sidecar": "fnirs_sidecar",
 }
 _DEPENDENCIES = (
     ("numpy", "numpy"),
@@ -33,6 +34,7 @@ _DEPENDENCIES = (
     ("scikit-learn", "sklearn"),
     ("matplotlib", "matplotlib"),
     ("PyYAML", "yaml"),
+    ("h5py", "h5py"),
 )
 
 
@@ -154,23 +156,12 @@ def _wheel_release() -> dict[str, Any]:
     }
 
 
-def _package_version() -> str:
-    try:
-        return metadata.version("biosignal-analysis-suite")
-    except metadata.PackageNotFoundError:
-        try:
-            from . import __version__
-
-            return str(__version__)
-        except Exception:
-            return "unknown"
-
-
 def _code_identity() -> dict[str, Any]:
     package_root = Path(__file__).resolve().parents[1]
-    package_version = _package_version()
+    from . import __version__ as package_version
     git = _git_identity(package_root)
-    if (package_root / "pyproject.toml").is_file() and (package_root / ".git").exists():
+    # A source export can shadow another installed wheel on sys.path.
+    if (package_root / "pyproject.toml").is_file():
         if git["available"] and git["commit"]:
             dirty = bool(git["dirty"])
             release_id = f"git:{git['commit']}" + ("+dirty" if dirty else "")
@@ -390,7 +381,8 @@ def _annotation_sources(request: AnalysisRequest, signal: Signal, discovered: se
     return sorted(sources)
 
 
-def _input_record(files: _FileSet, signal: Signal, request: AnalysisRequest, fmt: str, path: Path | None) -> dict[str, Any]:
+def _input_record(files: _FileSet, signal: Signal, request: AnalysisRequest, fmt: str, path: Path | None,
+                  *, optical_dataset: bool = False) -> dict[str, Any]:
     event_rows = [jsonable(event) for event in signal.events]
     annotation_files = files.annotation_files()
     annotations = {
@@ -399,6 +391,13 @@ def _input_record(files: _FileSet, signal: Signal, request: AnalysisRequest, fmt
         "events_sha256": checksum(event_rows),
         "files_sha256": checksum(annotation_files) if annotation_files else None,
     }
+    if optical_dataset or signal.modality == "FNIRS":
+        record = next((r for r in request.signals if r.signal_id == signal.signal_id), None)
+        if record:
+            fields = {"subject_id", "group", "condition", "task", "visit", "label", "alignment", "physio"}
+            inputs = {k: v for k, v in record.metadata.items() if k in fields}
+            if inputs:
+                annotations["analysis_metadata_sha256"] = checksum(inputs)
     file_rows = files.files()
     return {
         "signal_id": signal.signal_id,
@@ -422,6 +421,7 @@ def collect_run_provenance(
     """Build a deterministic provenance record and its audit hash."""
 
     inputs: list[dict[str, Any]] = []
+    optical_dataset = any(signal.modality == "FNIRS" for signal in dataset.signals)
     for signal in sorted(dataset.signals, key=lambda item: item.signal_id):
         path = _source_path(signal)
         files = _FileSet()
@@ -444,6 +444,8 @@ def collect_run_provenance(
                 _add_workbook_metadata(files, path)
             else:
                 files.add(path, "signal")
+            if signal.modality == "FNIRS" and signal.metadata.get("fnirs_sidecar"):
+                files.add(Path(signal.metadata["fnirs_sidecar"]), "fnirs_sidecar")
             if is_bids:
                 _add_bids_sidecars(files, path)
         inputs.append(
@@ -453,9 +455,17 @@ def collect_run_provenance(
                 request,
                 fmt,
                 path,
+                optical_dataset=optical_dataset,
             )
         )
 
+    cohort_label = request.metadata.get("cohort_labels_path")
+    if cohort_label:
+        # Include the actual dependent variable file in resume and replay checks.
+        label_hash = _sha256_file(Path(cohort_label))
+        for entry in inputs:
+            entry["annotations"]["cohort_labels_sha256"] = label_hash
+            entry["bundle_sha256"] = checksum({"files": entry["files"], "annotations": entry["annotations"]})
     annotations_sha256 = checksum(
         [
             {"signal_id": entry["signal_id"], "annotations": entry["annotations"]}

@@ -10,7 +10,7 @@ Signal(
   sfreq: float,
   ch_names: list[str],
   units: "uV" | "mV" | "V",
-  modality: "EEG" | "EMG" | "ECG" | "UNKNOWN",
+  modality: "EEG" | "EMG" | "ECG" | "FNIRS" | "UNKNOWN",
   signal_id: str,
   events: list[Event],
   metadata: dict,
@@ -126,6 +126,20 @@ CapabilitySpec(
 
 分析计划由方法选择器生成。请通过请求、规则或模板调整计划，避免直接编辑生成的计划文件。
 
+## 运行前预览
+
+`plan --json` 使用 `metadata.analysis_preview`。`reuse --check-only --json` 使用顶层 `analysis_preview`。新请求可在 `metadata.analysis_mode` 指定 `full` 或 `only`，分别表示完整基础加点名专项，以及仅指定项目和必要依赖。
+
+| 预览字段 | 核对点 |
+| --- | --- |
+| `seed`、`version`、`parent_seed` | 拟运行的分析种子及继承来源。预览不会注册新种子 |
+| `methods` | 根据 `scope`、`title`、`algorithm` 逐项告知用户本次分析 |
+| `outputs`、`warnings` | 主要输出和已知限制。正式交付以实际成功步骤和产物为准 |
+| `added`、`removed`、`parameter_changes` | 区分方法增删和参数变化。相同方案换数据时不要求重新确认方法 |
+| `requires_confirmation`、`confirmation_token` | 首次分析或增删方法时，先得到用户对本次清单的明确确认，再将计划确认码传给 `--confirm-plan` |
+
+`label_alignment.confirmation_token` 单独用于标签偏差核对，不能替代计划确认码。预检有错误或输入变化时先重新核对。运行目录内的模型信任仍由本次命令显式指定。
+
 ## 运行清单
 
 `manifest.json` 包含以下内容。
@@ -144,7 +158,7 @@ CapabilitySpec(
 
 大数组单独保存到 `blobs/<sha256>.npy`，相同内容只保存一份。JSON 中的 `__array_ref__` 记录相对路径、数据类型、形状、大小及 SHA-256。`run_state.json` 保存原子写入的检查点和 `--resume` 所需的信息。查看正式交付结果请读 `manifest.json` 和 `results.json`，不要从检查点摘要重建输出。
 
-`qc_record_index.json` 是配对和多记录任务的逐记录质控索引，包含完整 Welch 频率轴、PSD 和频带功率引用，以及质控标记、指标、电极位置、配对信息和来源步骤 ID。可选的逐记录功率谱和电极地形图由 `qc_figure_index.json` 单独索引。正文的 `figure_index.json` 只列正文图。运行结束后可用 `biosig qc-figures --from-run ... --out ... --mode all` 导出完整质控图，省略 `--mode all` 时按异常记录复核模式导出。
+`qc_record_index.json` 是配对和多记录任务的逐记录质控索引，包含实际估计器的完整频率轴、PSD 和频带功率引用，以及质控标记、指标、电极位置、配对信息和来源步骤 ID。可选的逐记录功率谱和电极地形图由 `qc_figure_index.json` 单独索引。正文的 `figure_index.json` 只列正文图。运行结束后可用 `biosig qc-figures --from-run ... --out ... --mode all` 导出完整质控图，省略 `--mode all` 时按异常记录复核模式导出。
 
 ## 扩展能力
 

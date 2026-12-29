@@ -1,6 +1,6 @@
 {
   "request_id": "eeg_optional_example",
-  "goal": "EEG 事件锁时 ITPC、带通 Hilbert DFA 与 DPSS 静态谱；仅使用显式可选配置。",
+  "goal": "请做 EEG 基础分析，用 DPSS 替换静态 Welch 谱，追加事件锁时 ITPC 和带通 Hilbert 包络 DFA。",
   "signals": [
     {
       "signal_id": "eeg_optional",
@@ -13,9 +13,7 @@
       }
     }
   ],
-  "intent_hints": [
-    "eeg.time_frequency"
-  ],
+  "intent_hints": [],
   "metadata": {
     "eeg_optional": {
       "itpc": {

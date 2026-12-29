@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 
 import numpy as np
 from scipy import signal as sps
@@ -19,7 +20,7 @@ from ..contracts import (
     SkipStep,
 )
 from ..registry import register
-from .util import BaseCapability, as_features, as_signal, finite, require_labels
+from .util import BaseCapability, as_features, as_signal, finite
 
 
 @register("feature.emg_onset")
@@ -72,7 +73,8 @@ class EMGOnset(BaseCapability):
             y=None,
             sample_ids=["emg_onset"],
             modality="EMG",
-            metadata={"onsets_s": onsets, "threshold_sd": params.get("threshold_sd", 3.0)},
+            metadata={"source": self.spec.name, "signal_id": signal.signal_id, "channels": list(signal.ch_names),
+                      "onsets_s": onsets, "threshold_sd": params.get("threshold_sd", 3.0)},
         )
         return ModuleResult(outputs={"features": fs}, metrics={"n_onsets": sum(o is not None for o in onsets)})
 
@@ -81,7 +83,7 @@ class EMGOnset(BaseCapability):
 class EMGMVC(BaseCapability):
     spec = CapabilitySpec(
         name="feature.emg_mvc",
-        version="1.0.0",
+        version="1.1.0",
         title="EMG MVC 归一化",
         description="按最大随意收缩（MVC）幅值归一化为 %MVC，使跨受试者/会话可比。",
         stage="feature",
@@ -92,8 +94,6 @@ class EMGMVC(BaseCapability):
             "type": "object",
             "properties": {
                 "mvc_uv": {"type": "number", "minimum": 1e-9},
-                "mvc_channel": {"type": "string"},
-                "mvc_window_s": {"type": "number", "minimum": 0.1},
             },
             "required": ["mvc_uv"],
             "additionalProperties": False,
@@ -104,6 +104,10 @@ class EMGMVC(BaseCapability):
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         signal = as_signal(inputs["signal"])
         mvc = float(params["mvc_uv"])
+        if signal.units not in {"uV", "µV", "μV"}:
+            raise ValueError("MVC requires microvolts, use preprocess.scale first")
+        if not math.isfinite(mvc) or mvc < 1e-9 or set(params) != {"mvc_uv"}:
+            raise ValueError("MVC expects one finite mvc_uv >= 1e-9 for all channels")
         out = signal.copy()
         out.data = signal.data / mvc * 100.0
         out.units = "%MVC"
@@ -115,7 +119,7 @@ class EMGMVC(BaseCapability):
 class HDEMGDecomposition(BaseCapability):
     spec = CapabilitySpec(
         name="feature.hd_emg",
-        version="1.0.0",
+        version="1.1.0",
         title="HD-EMG 运动单位分解（简化）",
         description="FastICA 分解 + 尖峰检测，估计运动单位数量与放电率；不是完整卷积核补偿。",
         stage="feature",
@@ -127,7 +131,7 @@ class HDEMGDecomposition(BaseCapability):
             "properties": {
                 "n_components": {"type": "integer", "minimum": 2, "maximum": 30},
                 "spike_sd": {"type": "number", "minimum": 1},
-                "random_state": {"type": "integer"},
+                "random_state": {"type": "integer", "minimum": 0, "maximum": 4294967295},
             },
             "additionalProperties": False,
         },
@@ -139,16 +143,32 @@ class HDEMGDecomposition(BaseCapability):
         if signal.n_channels < 3:
             raise SkipStep("HD-EMG decomposition needs at least 3 channels")
         from sklearn.decomposition import FastICA
+        from sklearn.exceptions import ConvergenceWarning
 
-        data = finite(signal.data)
-        n_comp = min(int(params.get("n_components", min(signal.n_channels, 8))), signal.n_channels)
+        data = signal.data
+        if not np.isfinite(data).all() or not math.isfinite(signal.sfreq):
+            raise SkipStep("HD-EMG requires finite samples and sampling rate")
+        n_comp = int(params.get("n_components", min(signal.n_channels, 8)))
+        if not 2 <= n_comp <= min(signal.n_channels, signal.n_samples - 1, 30):
+            raise SkipStep("HD-EMG component count exceeds available dimensions or is below 2")
+        if not math.isfinite(params.get("spike_sd", 3.0)):
+            raise ValueError("HD-EMG spike_sd must be finite")
+        if np.linalg.matrix_rank(data - data.mean(axis=1, keepdims=True)) < n_comp:
+            raise SkipStep("HD-EMG centered data rank is below n_components")
         ica = FastICA(
             n_components=n_comp,
             random_state=int(params.get("random_state", ctx.seed)),
             max_iter=1000,
             tol=1e-3,
         )
-        sources = ica.fit_transform(data.T).T
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", ConvergenceWarning)
+                sources = ica.fit_transform(data.T).T
+        except (ConvergenceWarning, np.linalg.LinAlgError) as exc:
+            raise SkipStep("HD-EMG FastICA failed to converge, no motor unit estimates") from exc
+        if not np.isfinite(sources).all() or np.any(sources.std(axis=1) == 0):
+            raise SkipStep("HD-EMG FastICA produced invalid components")
         rates, units = [], 0
         for comp in sources:
             z = (comp - np.mean(comp)) / (np.std(comp) + 1e-12)
@@ -163,7 +183,9 @@ class HDEMGDecomposition(BaseCapability):
             y=None,
             sample_ids=["hd_emg"],
             modality="EMG",
-            metadata={"n_sources": n_comp, "source_rates_hz": rates},
+            metadata={"source": self.spec.name, "signal_id": signal.signal_id,
+                      "n_sources": n_comp, "source_rates_hz": rates,
+                      "ica_iterations": int(ica.n_iter_), "converged": True},
         )
         return ModuleResult(outputs={"features": fs}, metrics={"n_motor_units": units})
 
@@ -245,9 +267,9 @@ class ECGDelineation(BaseCapability):
 class AAMIEvaluation(BaseCapability):
     spec = CapabilitySpec(
         name="ecg.aami_eval",
-        version="1.0.0",
+        version="2.0.0",
         title="AAMI EC57 / MIT-BIH 评价",
-        description="MIT-BIH 符号映射到 AAMI N/S/V/F/Q 类，按 150 ms 匹配窗口计算 Se/PPV/FPR 与事件级指标。",
+        description="已对齐的逐搏标签映射到 N/S/V/F/Q 五类，逐类及微平均计算 Se/PPV/FPR。",
         stage="ml",
         modalities=("ECG", "ANY"),
         input_ports={"features": PortSpec("features", "features", True, "含参考/预测标签与 R 峰的特征")},
@@ -262,7 +284,7 @@ class AAMIEvaluation(BaseCapability):
             },
             "additionalProperties": False,
         },
-        limitations=["需要逐搏参考标注；未标注数据不能计算 AAMI 指标"],
+        limitations=["只评价已配对心搏的分类，不能评价漏检或额外检出的心搏，未完成 EC57 基准验证"],
     )
 
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
@@ -273,49 +295,41 @@ class AAMIEvaluation(BaseCapability):
         peaks = meta.get(params.get("peaks_key", "r_peaks_s"))
         if labels is None or preds is None or peaks is None:
             raise SkipStep("AAMI evaluation requires reference_labels, predicted_labels, r_peaks_s")
-        labels = [_aami_class(str(x)) for x in labels]
-        preds = [_aami_class(str(x)) for x in preds]
-        peaks = np.asarray(peaks, dtype=np.float64)
-        if len(labels) != len(peaks) or len(preds) != len(peaks):
-            raise SkipStep("labels/predictions/peaks lengths do not match")
-        window_s = float(params.get("match_window_ms", 150.0)) / 1000.0
+        if len({params.get(k, d) for k, d in (
+            ("labels_key", "reference_labels"), ("predictions_key", "predicted_labels"),
+            ("peaks_key", "r_peaks_s"),
+        )}) != 3:
+            raise ValueError("AAMI labels, predictions and peaks require distinct fields")
+        window = params.get("match_window_ms", 150.0)
+        labels, preds, peaks, offsets = aligned_beats(
+            labels, preds, peaks, meta.get("predicted_r_peaks_s"), window
+        )
+        if len(features.X) != len(peaks):
+            raise ValueError("AAMI requires one feature row per beat")
         per_class = {}
-        matches = []
+        # Never rematch a misclassified beat to a neighbouring correct class.
+        matches = [{"reference": i, "predicted": i, "class": ref, "dt_ms": float(offsets[i])}
+                   for i, (ref, pred) in enumerate(zip(labels, preds)) if ref == pred]
         classes = ["N", "S", "V", "F", "Q"]
         for cls in classes:
-            tp = fp = fn = 0
-            used = set()
-            for i, (ref, pred) in enumerate(zip(labels, preds)):
-                if ref != cls:
-                    continue
-                candidates = [
-                    j
-                    for j, p in enumerate(preds)
-                    if p == cls and j not in used and abs(peaks[j] - peaks[i]) <= window_s
-                ]
-                if candidates:
-                    j = min(candidates, key=lambda k: abs(peaks[k] - peaks[i]))
-                    used.add(j)
-                    tp += 1
-                    matches.append({"reference": i, "predicted": j, "class": cls, "dt_ms": float((peaks[j] - peaks[i]) * 1000)})
-                else:
-                    fn += 1
-            for j, pred in enumerate(preds):
-                if pred == cls and j not in used:
-                    fp += 1
-            se = tp / (tp + fn) if tp + fn else 0.0
-            ppv = tp / (tp + fp) if tp + fp else 0.0
-            fpr = fp / max(1, len(preds))
-            per_class[cls] = {"tp": tp, "fp": fp, "fn": fn, "se": se, "ppv": ppv, "fpr": fpr}
+            tp = sum(m["class"] == cls for m in matches)
+            fp, fn = preds.count(cls) - tp, labels.count(cls) - tp
+            tn = len(labels) - tp - fp - fn
+            per_class[cls] = {
+                "tp": tp, "fp": fp, "fn": fn, "tn": tn,
+                "se": tp / (tp + fn) if tp + fn else math.nan,
+                "ppv": tp / (tp + fp) if tp + fp else math.nan,
+                "fpr": fp / (fp + tn) if fp + tn else math.nan,
+            }
         total_ref = len(labels)
         total_tp = sum(v["tp"] for v in per_class.values())
         total_fp = sum(v["fp"] for v in per_class.values())
         overall = {
             "se": total_tp / max(1, total_ref),
             "ppv": total_tp / max(1, total_tp + total_fp),
-            "fpr": total_fp / max(1, len(preds)),
+            "fpr": total_fp / sum(v["fp"] + v["tn"] for v in per_class.values()),
             "n_reference": total_ref,
-            "match_window_ms": window_s * 1000,
+            "match_window_ms": window,
         }
         result = AAMIResult(
             per_class=per_class,
@@ -323,12 +337,50 @@ class AAMIEvaluation(BaseCapability):
             labels=labels,
             predictions=preds,
             matches=matches,
-            metadata={"match_window_ms": window_s * 1000, "classes": classes},
+            metadata={"match_window_ms": window, "classes": classes, "averaging": "micro",
+                      "alignment": "paired" if "predicted_r_peaks_s" in meta else "shared_peaks",
+                      "scope": "paired_beat_classification", "undefined_rates": "NA"},
         )
         return ModuleResult(outputs={"aami": result}, metrics=overall)
 
 
+def aligned_beats(labels, predictions, peaks, predicted_peaks=None, window=150.0, duration_s=None):
+    """Validate already paired rows without sorting or guessing beat identities."""
+    if not math.isfinite(window) or not 20 <= window <= 500:
+        raise ValueError("AAMI match_window_ms must be finite and within [20, 500]")
+
+    def sequence(values):
+        if not isinstance(values, (list, tuple, np.ndarray)) or (
+            isinstance(values, np.ndarray) and values.ndim != 1
+        ) or not len(values):
+            raise ValueError("AAMI requires non-empty one-dimensional arrays")
+        return values
+
+    def times(values):
+        if any(isinstance(x, bool) or not isinstance(x, (int, float, np.integer, np.floating))
+               for x in sequence(values)):
+            raise ValueError("AAMI R peak times must be numeric seconds")
+        values = np.asarray(values, dtype=np.float64)
+        if not np.isfinite(values).all() or values[0] < 0 or np.any(np.diff(values) <= 0):
+            raise ValueError("AAMI R peak times must be finite, nonnegative and strictly increasing")
+        if duration_s is not None and values[-1] >= duration_s:
+            raise ValueError("AAMI R peak lies outside the selected recording")
+        return values
+
+    peaks = times(peaks)
+    predicted = peaks if predicted_peaks is None else times(predicted_peaks)
+    if not len(sequence(labels)) == len(sequence(predictions)) == len(peaks) == len(predicted):
+        raise ValueError("AAMI requires equal counts of labels, predictions and R peaks")
+    offsets = (predicted - peaks) * 1000.0
+    if np.any(np.abs(offsets) > window + 1e-9):
+        raise ValueError("AAMI paired R peaks exceed match_window_ms")
+    return ([_aami_class(x) for x in labels], [_aami_class(x) for x in predictions],
+            peaks, offsets)
+
+
 def _aami_class(symbol: str) -> str:
+    if not isinstance(symbol, str):
+        raise ValueError("AAMI requires string labels")
     s = symbol.strip()
     if s in {"N", "L", "R", "e", "j"}:
         return "N"
@@ -340,7 +392,7 @@ def _aami_class(symbol: str) -> str:
         return "F"
     if s in {"/", "f", "Q", "?"}:
         return "Q"
-    return "Q"
+    raise ValueError("Unrecognised AAMI/MIT-BIH beat label")
 
 
 def _ecg_lead(data: np.ndarray, names: list[str]) -> np.ndarray:

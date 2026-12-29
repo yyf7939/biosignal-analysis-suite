@@ -26,11 +26,11 @@
    ```powershell
    python examples/three_modality_examples.py prepare
    ```
-2. 逐模态运行并要求严格完整交付（`--require-complete`）：
+2. 分别核对三份计划，输入 yes 后脚本调用严格模式（`--require-complete`）：
    ```powershell
-   python -m biosig run --request runs/three-modality-examples/requests/eeg.json --out runs/three-modality-examples/eeg --require-complete
-   python -m biosig run --request runs/three-modality-examples/requests/emg.json --out runs/three-modality-examples/emg --require-complete
-   python -m biosig run --request runs/three-modality-examples/requests/ecg.json --out runs/three-modality-examples/ecg --require-complete
+   python examples/confirmed_run.py --request runs/three-modality-examples/requests/eeg.json --out runs/three-modality-examples/eeg
+   python examples/confirmed_run.py --request runs/three-modality-examples/requests/emg.json --out runs/three-modality-examples/emg
+   python examples/confirmed_run.py --request runs/three-modality-examples/requests/ecg.json --out runs/three-modality-examples/ecg
    ```
 3. 导出公开缩略图预览与图源索引，并执行完整性与隐私路径检查：
    ```powershell

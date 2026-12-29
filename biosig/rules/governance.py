@@ -75,7 +75,7 @@ class RuleService:
         proposal = self.store.load_proposal(proposal_id)
         errors = list(validate_rule(proposal.rule))
         rule = proposal.rule
-        if rule.scope.modalities and any(m not in {"EEG", "EMG", "ECG", "UNKNOWN"} for m in rule.scope.modalities):
+        if rule.scope.modalities and any(m not in {"EEG", "EMG", "ECG", "FNIRS", "UNKNOWN"} for m in rule.scope.modalities):
             errors.append(f"unknown modality in scope: {rule.scope.modalities}")
         for effect in rule.then:
             cap = effect.get("capability")

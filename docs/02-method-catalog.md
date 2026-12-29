@@ -42,22 +42,27 @@ softmax 温度 3.0。用户 hint 加 0.18。
 
 ## 2. 意图 → 模板矩阵
 
+新请求默认执行[对应模态的基础清单](../skills/biosignal-analysis/references/method-matrix.md)。用户点名的专项在基础分析上追加。明确要求“只做”时保留必要质控与专项依赖。首次运行或增删方法需先确认。下面的表用于查找可选模板，模板内部的参数默认值不代表自动启用该模板。
+
 | 意图 | 模板 | 预处理 | 分段 | 核心方法 | 统计/输出 |
 |---|---|---|---|---|---|
+| `eeg.basic` | `eeg_basic` | 带通、陷波、重参考与适用的 ICA | 连续 | 时域幅度、Welch 频谱与频带功率 | 波形、频谱和适用的地形图 |
+| `emg.basic` | `emg_basic` | 带通与陷波 | 连续 | 包络、RMS、MAV、iEMG、MDF、MNF | 波形与功率谱 |
+| `ecg.basic` | `ecg_basic` | 带通与陷波 | 逐搏 | R 峰、RR、心率、时域和频域 HRV | 波形与 HRV |
 | `eeg.resting_power` | `eeg_resting_power` | 0.5–45 Hz、陷波、平均参考、ICA | 无（连续） | Welch PSD、频段功率、地形图 | PSD/地形图 |
-| `eeg.motor_imagery` | `eeg_motor_imagery` | 同上 | 事件锁时 −0.5–1.5 s | 频域+时域特征、PCA 可视化、LogReg CV、MLP CV | 混淆矩阵、重要性、置换检验 |
+| `eeg.motor_imagery` | `eeg_motor_imagery` | 同上 | 事件锁时 −0.5–1.5 s | 时域及频域特征，按需建模 | 依明确要求选择分类、降维、置换检验等 |
 | `eeg.connectivity` | `eeg_connectivity` | 同上 | 固定 2 s | wPLI（8–13 Hz） | 连接矩阵/图 |
 | `eeg.causal` | `eeg_causal` | 同上 | 固定 2 s | Granger（C3/C4，5 阶） | 因果矩阵/图 |
-| `eeg.erp` | `eeg_erp` | 同上 | 事件锁时 −0.5–1.5 s | 标签平均、差异波、窗口均值 | 置换检验、ERP 图 |
+| `eeg.erp` | `eeg_erp` | 同上 | 事件锁时 −0.5–1.5 s | 标签平均、差异波、窗口均值 | ERP 图，置换检验需明确要求 |
 | `eeg.time_frequency` | `eeg_time_frequency` | 同上 | 事件锁时 | Morlet ERSP、基线 dB | 时频图 |
 | `eeg.qc` / `generic` | `eeg_qc` / `generic_explore` | 同上 | 无 | 波形、Welch PSD | 质量/PSD |
-| `emg.fatigue` | `emg_fatigue` | 20–450 Hz、陷波 | 1 s 窗、50% 重叠 | RMS、中值频率、均值频率、斜率 | 趋势检验、疲劳图 |
+| `emg.fatigue` | `emg_fatigue` | 20–450 Hz、陷波 | 1 s 窗、50% 重叠 | RMS、中值频率、均值频率、斜率 | 疲劳图，趋势检验需明确要求 |
 | `emg.activation` | `emg_activation` | 20–450 Hz、陷波 | 无 | Hilbert 包络 | 包络图 |
 | `emg.gesture` | `emg_gesture` | 20–450 Hz、陷波 | 事件锁时 | 频段功率+时域特征、SVM CV | 混淆矩阵 |
 | `ecg.hrv` | `ecg_hrv` | 0.5–40 Hz、陷波 | 无 | R 峰、RR 校正、时域/频域 HRV | 描述统计、RR/PSD 图 |
 | `ecg.arrhythmia` | `ecg_arrhythmia` | 0.5–40 Hz、陷波 | 逐搏 | HRV + 形态特征、RF CV | 混淆矩阵 |
 | `ecg.morphology` | `ecg_morphology` | 0.5–40 Hz、陷波 | 逐搏 | R 幅值、QRS 宽度、ST 代理、T 波 | 波形/特征 |
-| `generic.explore` | `generic_explore` | 模态默认 | 无 | 波形、PSD | 质量/频谱 |
+| `generic.explore` | `generic_explore` | 模态默认 | 依模态 | 见基础清单 | 波形、质控与基础指标 |
 
 ---
 

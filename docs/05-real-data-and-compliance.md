@@ -176,7 +176,7 @@ T11 外部验证；T12 可解释性；T13 局限性/临床适用性。
 - MIT-BIH 信号读取：`read_wfdb()`；`.atr` 为 best-effort，无法识别时显式返回空事件并提示
   使用 BIDS/TSV 标注。
 
-本次 demo 没有逐搏参考标注，报告第 7 节显式写“未计算”，不伪造指标。
+合成示例未要求 AAMI 评价，报告不展示该栏目。只有明确要求但缺少逐搏参考标注时，才说明无法计算的原因。
 
 ---
 
@@ -187,7 +187,7 @@ T11 外部验证；T12 可解释性；T13 局限性/临床适用性。
   不把零值表伪装成模型归因；
 - `viz.calibration`：二分类可靠性曲线；
 - `ml.train_eval`：`nested_cv` 参数支持外层评估 + 内层 `GridSearchCV`；
-- 报告第 6 节列归因/稳定性/校准，缺失时显式写 missing。
+- 报告仅展示已执行的归因、稳定性和校准结果。
 
 ---
 
@@ -204,9 +204,10 @@ T11 外部验证；T12 可解释性；T13 局限性/临床适用性。
 ## 9. 验收命令
 
 ```powershell
-python -m unittest discover -s tests -v       # 54/54
-python -m biosig catalog                      # 81 capabilities
-python -m biosig demo --regenerate            # 42 steps, report with compliance sections
+python -m unittest discover -s tests -v
+python -m biosig catalog
+python -m biosig demo --regenerate            # 生成合成输入并先展示计划
+python -m biosig demo --confirm-plan <已确认计划的确认码>
 python -m biosig rules verify-audit           # ok
 ```
 
@@ -219,7 +220,7 @@ python -m biosig rules verify-audit           # ok
 - 源成像为模板头模型，不能替代个体 MRI/临床定位；
 - 睡眠/癫痫为规则基线，需临床标注与外部验证；
 - PCMCI/DYNOTEARS 为简化实现，不应作为最终因果结论；
-- AAMI 评价需要逐搏参考标注；demo 数据没有，报告显式 missing；
+- 明确要求 AAMI 评价时要提供逐搏参考标注。合成示例没有该标注。
 - TRIPOD/COBIDAS 的 `missing` 项不是“已满足”，上线前需补齐研究设计与数据治理材料。
 
 ---
@@ -250,7 +251,7 @@ python -m biosig rules verify-audit           # ok
 - `biosig/formats.py`：提供 `read_emg_workbook()`，映射 sheet/通道/采样率/单位和 DNM 元数据；兼容 `EMB_TA`/短记录；
 - `biosig/ingest.py`：`.xlsx` 分派；一个 workbook → 多个 `Signal`；
 - `biosig/orchestrator.py`：无 metadata hint 时使用 M0 模态作为识别 hint；
-- `biosig/intents.py`：有专用意图时不再附加 `generic.explore`；支持 `emg.cohort_risk`；
+- `biosig/intents.py`：普通请求执行基础分析，点名专项时保留基础分析，明确“只做”时只保留必要依赖；支持 `emg.cohort_risk`；
 - `biosig/planner.py`：EMG 趋势选任务主动肌；cohort 模型由 M3 追加 `ml.train_eval` 多输入聚合（不新增能力 ID）；
 - `biosig/capabilities/ml.py`：`cohort=true` 受试者级聚合 + 回归；回归模型 path/y_true；变参输入；
 - `biosig/capabilities/features.py`：EMG 特征附带 subject/task/signal_id；

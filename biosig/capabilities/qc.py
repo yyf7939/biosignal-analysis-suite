@@ -25,7 +25,7 @@ class SignalQuality(BaseCapability):
         title="信号质量评估",
         description="计算平线、饱和、工频、漂移、坏道等质量指标；是每条流的强制首步。",
         stage="qc",
-        modalities=("EEG", "EMG", "ECG", "ANY"),
+        modalities=("EEG", "EMG", "ECG", "FNIRS", "ANY"),
         input_ports={"signal": PortSpec("signal", "signal", True, "原始或上游信号")},
         output_ports={
             "report": PortSpec("report", "quality", True, "质量报告"),
@@ -46,6 +46,10 @@ class SignalQuality(BaseCapability):
 
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         signal = as_signal(inputs["signal"])
+        if signal.modality == "FNIRS":
+            from .fnirs import optical_quality
+
+            return optical_quality(signal)
         data = finite(signal.data)
         metrics: dict[str, float] = {}
         flags: list[str] = []
@@ -95,6 +99,23 @@ class SignalQuality(BaseCapability):
         metrics["bad_channel_ratio"] = len(bad_channels) / max(1, signal.n_channels)
         if bad_channels:
             flags.append(f"坏道：{', '.join(bad_channels)}")
+
+        if signal.modality == "EEG" and signal.n_channels > 1 and signal.n_samples >= 256:
+            # Bounded screening only. A shared reference or artifact can also
+            # drive correlation, so this must never trigger channel removal.
+            sample = data[:, np.linspace(0, signal.n_samples - 1, min(signal.n_samples, 16384), dtype=int)]
+            sample -= sample.mean(axis=1, keepdims=True)
+            norm = np.linalg.norm(sample, axis=1, keepdims=True)
+            sample /= np.where(norm > 0, norm, 1.)
+            pairs = np.triu(np.abs(sample @ sample.T) >= .9999, 1)
+            metrics["high_correlation_pairs"] = int(pairs.sum())
+            if pairs.any():
+                indices = np.flatnonzero(pairs.any(axis=0) | pairs.any(axis=1))
+                names = ", ".join(signal.ch_names[i] for i in indices[:12])
+                if len(indices) > 12:
+                    names += " …"
+                flags.append(f"原始波形高度相关（抽样绝对相关系数 ≥ 0.9999，{int(pairs.sum())} 对），"
+                             f"请复核参考、共同伪迹和通道映射：{names}")
 
         report = QualityReport(
             signal_id=signal.signal_id,

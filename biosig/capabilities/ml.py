@@ -7,6 +7,7 @@ the reported metrics come from out-of-fold predictions only.
 
 from __future__ import annotations
 
+from collections import Counter
 import json
 import csv
 import re
@@ -378,11 +379,12 @@ def _compare_algorithm(
         if len(selected) != len(folds):
             raise ValueError("not all outer folds completed")
         metrics = _metrics_from_predictions(task, y, predictions)
+        preprocessing = Counter(selected).most_common(1)[0][0]
         record.update(
             {
                 "status": "ok",
-                "preprocessing": max(set(selected), key=selected.count),
-                "preprocessing_label": PREPROCESSING_LABELS[max(set(selected), key=selected.count)],
+                "preprocessing": preprocessing,
+                "preprocessing_label": PREPROCESSING_LABELS[preprocessing],
                 "preprocessing_by_fold": selected,
                 "selection_score": float(np.mean(best_scores))
                 if inner_strategies and np.isfinite(best_scores).any()
@@ -438,7 +440,7 @@ def _compare(ctx, features, y, task: str, detection: dict[str, Any], params: dic
     best_scheme = best["preprocessing"]
     final_pipeline = _pipeline_for_scheme(best["algorithm"], task, best_scheme, params)
     final_pipeline.fit(features.X, y)
-    model_path = ctx.path("models", f"{ctx.run_id}_ml_{best['algorithm']}.joblib")
+    model_path = ctx.path("models", f"{ctx.run_id}_ml_{best['algorithm']}{ctx.metadata.get('output_suffix', '')}.joblib")
     try:
         import joblib
 
@@ -565,7 +567,7 @@ def _comparison_figure(ctx, comparison: dict[str, Any]):
         f"主指标={primary_label}；最佳={comparison['best_label']}；"
         f"预处理={comparison.get('best_preprocessing_label', comparison['best_preprocessing'])}）"
     )
-    base = Path(ctx.path("figures", "ml_algorithm_comparison.png")).with_suffix("")
+    base = Path(ctx.path("figures", f"ml_algorithm_comparison{ctx.metadata.get('output_suffix', '')}.png")).with_suffix("")
     paths = save_figure(fig, base, formats=("png", "svg"), dpi=300)
     return Figure(path=paths["png"], caption=caption, kind="ml_comparison", metadata={"svg": paths["svg"]})
 
@@ -640,7 +642,7 @@ def _classification(ctx: RunContext, features, y, params) -> ModuleResult:
     pipeline = _build_pipeline(params, "classification")
     pipeline.fit(features.X, y)
     importance = _importance(pipeline, features, y, params)
-    model_path = ctx.path("models", f"{ctx.run_id}_ml.joblib")
+    model_path = ctx.path("models", f"{ctx.run_id}_ml{ctx.metadata.get('output_suffix', '')}.joblib")
     try:
         import joblib
 
@@ -713,7 +715,7 @@ def _regression(ctx: RunContext, features, y, params) -> ModuleResult:
         raise SkipStep(f"cross-validation failed: {exc}") from exc
     pipeline = _build_pipeline(params, "regression")
     pipeline.fit(features.X, y)
-    model_path = ctx.path("models", f"{ctx.run_id}_regression.joblib")
+    model_path = ctx.path("models", f"{ctx.run_id}_regression{ctx.metadata.get('output_suffix', '')}.joblib")
     try:
         import joblib
 
@@ -787,10 +789,8 @@ def _cohort_aggregate(ctx: RunContext, feature_sets: list[FeatureSet], params: d
     rows: dict[str, dict[str, list[float]]] = {}
     tasks: set[str] = set()
     for fs in feature_sets:
-        subject = str(fs.metadata.get("subject_id") or "")
+        subject = _normalize_subject(fs.metadata.get("subject_id"))
         task = str(fs.metadata.get("task") or "task")
-        if not subject:
-            continue
         tasks.add(task)
         bucket = rows.setdefault(subject, {})
         for j, name in enumerate(fs.feature_names):
@@ -798,7 +798,10 @@ def _cohort_aggregate(ctx: RunContext, feature_sets: list[FeatureSet], params: d
         for ch, info in (fs.metadata.get("fatigue_slopes") or {}).items():
             if isinstance(info, dict) and "slope_hz_per_s" in info:
                 bucket.setdefault(f"{task}::{ch}_slope_hz_per_s", []).append(float(info["slope_hz_per_s"]))
-    subjects = sorted([s for s in rows if s in labels], key=_subject_sort_key)
+    missing = sorted(rows.keys() - labels.keys())
+    if missing:
+        raise SkipStep(f"外部标签缺少受试者 {missing}，拒绝静默丢弃记录")
+    subjects = sorted(rows, key=_subject_sort_key)
     if len(subjects) < 3:
         raise SkipStep(f"only {len(subjects)} subjects have both features and labels")
     keys = sorted({k for s in subjects for k in rows[s]})
@@ -851,21 +854,30 @@ def _read_labels(path: Path, label_column: str) -> tuple[dict[str, float], str]:
             data = list(csv.DictReader(fh))
     labels: dict[str, float] = {}
     for idx, row in enumerate(data, start=1):
-        raw_id = row.get("participant_id") or row.get("subject_id") or row.get("ID") or f"sub-{idx:02d}"
-        subject = _normalize_subject(raw_id, idx)
+        ids = {_normalize_subject(row[k]) for k in ("participant_id", "subject_id", "ID")
+               if k in row and row[k] is not None and str(row[k]).strip()}
+        if len(ids) != 1:
+            raise SkipStep(f"标签表第 {idx} 条受试者编号缺失或冲突")
+        subject = ids.pop()
+        if subject in labels:
+            raise SkipStep(f"标签表受试者编号重复: {subject}")
         value = row.get(label_column)
-        if value is None or value == "":
-            continue
         try:
-            labels[subject] = float(value)
+            number = float(value)
         except (TypeError, ValueError):
-            continue
+            raise SkipStep(f"{subject}: 标签列 {label_column} 缺失或非数值") from None
+        if not np.isfinite(number):
+            raise SkipStep(f"{subject}: 标签列 {label_column} 不是有限值")
+        labels[subject] = number
     return labels, label_column
 
 
-def _normalize_subject(value: Any, fallback: int) -> str:
-    m = re.search(r"(\d+)", str(value))
-    return f"sub-{int(m.group(1)):02d}" if m else f"sub-{fallback:02d}"
+def _normalize_subject(value: Any) -> str:
+    subject = "" if value is None else str(value).strip().casefold()
+    if not subject:
+        raise SkipStep("记录缺少受试者编号")
+    m = re.fullmatch(r"(?:sub[-_]?)?(\d+)(?:\.0+)?", subject)
+    return f"sub-{int(m.group(1)):02d}" if m else subject
 
 
 def _subject_sort_key(subject: str) -> tuple[int, str]:

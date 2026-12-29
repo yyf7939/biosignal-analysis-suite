@@ -48,8 +48,8 @@ MODALITIES = {
     "eeg": {
         "signal_id": "eeg01",
         "goal": (
-            "请分析这组 EEG 静息态数据：计算功率谱、alpha 频带功率及空间分布；"
-            "输出图表、统计和可复现报告。"
+            "请分析这组 EEG 静息态数据，计算功率谱、alpha 频带功率及空间分布。"
+            "输出图表和可复现报告。"
         ),
         "preferred": ("topomap", "psd", "wave", "fig1_framework"),
         "metrics": ("alpha_power", "mean_alpha_power", "band_power", "n_events"),
@@ -57,8 +57,8 @@ MODALITIES = {
     "emg": {
         "signal_id": "emg01",
         "goal": (
-            "请分析这组 EMG 数据：评估肌肉疲劳，检验中值频率是否随时间下降；"
-            "输出图表、统计和可复现报告。"
+            "请分析这组 EMG 数据并评估肌肉疲劳，对中值频率随时间的变化做趋势检验。"
+            "输出图表和可复现报告。"
         ),
         "preferred": ("fatigue", "fig1_framework", "psd", "feature_importance"),
         "metrics": ("slope_hz_per_s", "p_value", "pvalue", "rms_ratio"),
@@ -66,8 +66,8 @@ MODALITIES = {
     "ecg": {
         "signal_id": "ecg01",
         "goal": (
-            "请分析这组 ECG 数据：做心率变异性分析，输出时域/频域指标；"
-            "输出图表、统计和可复现报告。"
+            "请分析这组 ECG 数据，做心率变异性分析，输出时域和频域指标。"
+            "输出图表和可复现报告。"
         ),
         "preferred": ("hrv", "fig1_framework", "psd", "feature_scatter"),
         "metrics": ("mean_nn_ms", "sdnn_ms", "rmssd_ms", "pnn50", "lf_hf_ratio"),

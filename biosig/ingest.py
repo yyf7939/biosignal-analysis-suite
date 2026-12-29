@@ -76,7 +76,12 @@ def load_request(request: AnalysisRequest) -> LoadedDataset:
             for signal in loaded:
                 present = [name for name in record.ch_names if name in signal.ch_names]
                 before = signal.n_channels
-                if present and len(present) < before:
+                if signal.modality == "FNIRS":
+                    if len(present) != len(record.ch_names) or len(set(present)) != len(present):
+                        raise IngestError(f"{record.signal_id}: missing or duplicate fNIRS channel selection")
+                    if present != signal.ch_names:
+                        signal = signal.select(present)
+                elif present and len(present) < before:
                     signal = signal.select(present)
                     record_warnings.append(
                         f"{record.signal_id}: selected {len(present)}/{before} channels"
@@ -101,6 +106,12 @@ def load_records(record: SignalRecord) -> tuple[list[Signal], list[str]]:
     path = Path(record.path)
     if not path.exists():
         raise IngestError(f"signal file not found: {path}")
+    from .fnirs_io import load_optical_file
+
+    optical = load_optical_file(path, record)
+    if optical is not None:
+        signal, warnings = optical
+        return [signal], warnings
     if path.is_dir():
         try:
             return read_bids(path, record)
@@ -141,6 +152,8 @@ def load_records(record: SignalRecord) -> tuple[list[Signal], list[str]]:
         raise IngestError(f"BIDS sidecar cannot be loaded as a signal: {path}")
     if suffix == ".npz":
         signal, warnings = _load_npz(path, record)
+        if signal.modality == "FNIRS":
+            return [signal], warnings
     elif suffix == ".npy":
         signal, warnings = _load_npy(path, record)
     elif suffix in {".csv", ".txt", ".tsv"}:
@@ -350,6 +363,10 @@ def _load_npz(path: Path, record: SignalRecord) -> tuple[Signal, list[str]]:
         raise IngestError(f"cannot read {path}: {exc}") from exc
     with payload:
         try:
+            from .fnirs_io import is_fnirs_record, load_fnirs_npz
+
+            if "fnirs_json" in payload.files or is_fnirs_record(record):
+                return load_fnirs_npz(payload, path, record)
             data, sfreq, ch_names, units, events = _read_npz_payload(payload, path, record)
         except ValueError as exc:
             # NPZ members are loaded lazily, so a pickled member raises here

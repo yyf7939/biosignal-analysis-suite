@@ -481,6 +481,14 @@ def main(argv: list[str] | None = None) -> int:
     if not audit_payload.get("ok"):
         raise AssertionError(f"rule audit failed: {audit_payload}")
 
+    report_plan = _run(
+        [str(venv_python), "-m", "biosig", "plan", "--request", "report_request.json", "--json"],
+        cwd=run_dir, env=env, capture=True,
+    )
+    preview = json.loads(report_plan.stdout)["metadata"]["analysis_preview"]
+    if not preview["requires_confirmation"] or not preview["methods"]:
+        raise AssertionError("missing first-run review")
+    confirm = preview["confirmation_token"]
     run_result = _run(
         [
             str(venv_python),
@@ -491,6 +499,7 @@ def main(argv: list[str] | None = None) -> int:
             "report_request.json",
             "--out",
             "run-ecg",
+            "--confirm-plan", confirm,
             "--require-complete",
             "--json",
         ],
@@ -510,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
             "report_request.json",
             "--out",
             "run-ecg-2",
+            "--confirm-plan", confirm,
             "--require-complete",
             "--json",
         ],

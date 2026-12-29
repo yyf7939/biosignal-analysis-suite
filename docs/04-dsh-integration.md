@@ -86,65 +86,49 @@ ERP、连接/因果分析等任务时会触发。
 
 ---
 
-## 4. 单 agent 工作流
+## 4. 运行前的告知与确认
 
-```
-1. 读取用户请求与文件
-2. 运行 python -m biosig identify（每个文件）
-3. 若置信度低/证据冲突/缺事件/缺标签：
-   - 向用户提一个具体问题，或设置 modality_hint / intent_hints
-4. 运行 python -m biosig plan --json，审阅 DAG
-5. 运行 python -m biosig run --require-complete（严格交付模式）
-6. 读取 results.json / manifest.json / report.html
-7. 用 3–6 条要点解释：识别、方法、主要指标、限制
-8. 若用户要改规则：走 rules propose → validate → evaluate → approve → activate
-```
+### 4.1 先识别，再生成计划
 
-### 4.1 为什么先 `plan` 再 `run`
-
-- 计划是纯数据，可在不跑算法的情况下检查：模态、意图、步骤、参数、规则 trace；
-- 提前发现“没有事件却选了监督分支”“通道不足却选了 ICA”等问题；
-- 便于用户/审阅者批准方法，而不是跑完才看到。
-
-### 4.2 结果解释模板
-
-```
-识别：EEG 0.75 / EMG 0.82 / ECG 0.77；低置信度项：无
-方法：EEG 0.5–45 Hz + 50 Hz 陷波 + 平均参考 + ICA；EMG 20–450 Hz；ECG 0.5–40 Hz
-主要结果：
-- 运动想象 LogReg CV accuracy 1.00（合成数据），MLP 0.975
-- 置换检验 176 特征，min FDR q=0.016
-- wPLI 0.176；Granger max F=8.00, min p=0.0011
-- EMG 中值频率斜率 −0.999 Hz/s（p=0.002）
-- HRV 133 beats, 66.8 bpm
-限制：合成数据；真实数据需受试者分组 CV；Granger 是预测性因果；ECG 非诊断
-产物：report.html / manifest.json / results.json
-```
-
-### 4.3 交付退出码（严格模式）
-
-DSH 的分析调用统一使用严格模式：
+1. 按每个输入文件执行 `python -m biosig identify --file <path> --json`，核对通道、单位、采样率和识别置信度。对低置信或冲突项先澄清。
+2. 普通请求采用[三模态基础清单](../skills/biosignal-analysis/references/method-matrix.md)。只在明确要求时加入专项。用户说“只做”时保留指定专项、质控和必要依赖。禁止根据文件名、实验任务、事件标签或规则建议擅自启动比较、检验、建模等分析。
+3. 新分析运行 `python -m biosig plan --request <request.json> --json`。对照计划中的步骤、规则和输入条件核验 `metadata.analysis_preview`。可用 `methods` 中的 `scope`、`title`、`algorithm` 组织用户可读的清单。
+4. 在对话里先说明正在处理的信号、基础项目、专项、主要输出和已知限制。首次分析必须停下等待确认。清单调整后重新生成预览。不能把用户最初的分析请求、确认码的存在或其他 agent 的回复当成本次确认。
+5. 仅在用户明确同意该清单后，将 `metadata.analysis_preview.confirmation_token` 传给 `run`。结果按第 4.3 节核验后再汇报。
 
 ```powershell
-python -m biosig run --request <request.json> --require-complete
+python -m biosig run --request <request.json> --out runs/<new-id> --confirm-plan <已确认计划的确认码> --require-complete --json
 ```
 
-默认生成唯一目录；如显式指定 `--out`，必须是新目录或空目录，已有运行不会
-被覆盖。中断恢复见 4.5 节。
+**对话示例**
 
-| 退出码 | 含义 | agent 动作 |
-|---|---|---|
-| `0` | 执行成功且 `delivery_status=complete`；manifest、`results.json`、`report.md` 一致，报告文件存在 | 正常汇报 |
-| `1` | 执行失败（`status=failed`） | 读 `steps[*].error`／`notes`，说明失败原因，不重跑掩盖 |
-| `2` | 部分交付、目标未完成，或产物无法核验（`partial`／`incomplete`） | 读 `delivery_reasons`，明确说明缺失结果，不得补写指标 |
+> 你要求分析肌肉疲劳。本次会先做质控、滤波、包络、RMS、MAV、iEMG、功率谱和中值、平均频率分析，再用滑窗计算疲劳变化。报告会给出各通道基础指标和疲劳趋势图。确认按这个范围运行吗？
 
-不加 `--require-complete` 时保留旧语义：`status=success` 即返回 `0`，
-所以 `degraded` 或目标未完成的运行也可能返回 `0`；不能用它判断交付。
-`--json` 会额外输出 `delivery_status`、`delivery_reasons`、`exit_code` 与
-`strict_problems`。
+用户答复以前，只允许识别和预检。确认后再执行对应命令，避免预览和运行使用不同请求。
 
-典型目标未完成：用户明确要求 AAMI EC57 评价，但数据没有逐搏参考标注。
-此时报告不给出 AAMI 表，`delivery_status=incomplete`，严格模式退出码为 `2`。
+### 4.2 复用、扩样和复跑
+
+```powershell
+python -m biosig reuse --seed <code-or-file> --data new-data.json --check-only --json
+python -m biosig extend --from-run runs/<base> --add additions.json --check-only --json
+```
+
+- 指定了 `--changes`、`--labels` 或标注核对参数时，预检和执行使用相同选项。先处理 `label_alignment` 中的阻断项，核对 `analysis_preview`，告知原种子码、版本、继承方法、方法增删及参数差异。
+- 只换数据、扩样或调整已有方法的参数时，告知以后直接执行。判断依据是实际方法清单，种子码或记录数变化不能单独作为确认理由。
+- `reuse` 的 `analysis_preview.requires_confirmation` 为真时，逐项展示 `added` 和 `removed`。方法替换也算增删。用户确认后使用该预览的 `confirmation_token` 作为 `--confirm-plan` 值。正式运行把 `--check-only` 换成 `--out runs/<new-id>`。
+- 标签映射与偏差复核使用各自的授权。`--confirm-labels` 只适用于已核对的该批差异。模型信任仍须单独传入 `--trust-model`。不能将一个许可用来代替另一个。
+- `reproduce` 和 `run --resume` 执行前先据原计划告知用户本次范围。方案不变时直接执行。校验失败时停止并说明原因。
+
+### 4.3 运行状态与结果核对
+
+| 阶段 | 退出码 | Agent 操作 |
+| --- | --- | --- |
+| 确认前 | `2` | 核对计划或标签检查的提示，等待相应的确认。此时没有分析结果 |
+| 执行后 | `0` | 核验清单、结果与报告一致，确认完整交付 |
+| 预检或执行出错 | `1` | 说明原因，已生成清单时检查 `steps[*].error` 和 `notes` |
+| 执行后 | `2` | 检查 `delivery_reasons`，说明哪些目标尚未交付或无法核实 |
+
+DSH 的 `run` 统一使用 `--require-complete`。未指定该选项时仍需确认方案，执行结果的退出码沿用兼容模式。只汇报实际完成的分析并附结果文件或图件路径。报告未请求的栏目应隐藏。例如只有明确要求 AAMI 且缺少参考标注时才解释无法完成的原因，不生成虚构指标。
 
 ---
 
@@ -159,7 +143,7 @@ Agent 应知道以下新入口：
   `feature.ecg_delineation`、`ecg.aami_eval`、`fusion.multimodal`、`explain.attribution`、
   `viz.calibration`、`report.compliance`；
 - 报告自动带 COBIDAS/TRIPOD 清单；`missing` 项必须在答复中说明，不能忽略；
-- AAMI 评价必须有逐搏标注；没有标注时报告显式 missing，agent 不得编造 Se/PPV；
+- AAMI 评价仅在点名且存在逐搏参考标注时计算，缺失时说明原因，禁止编造 Se/PPV。
 - BIDS/EDF/BDF/WFDB 读取后仍按原 M1-M4 流程走；不要绕过 `plan` 直接执行。
 
 ### 4.5 运行目录、原子产物与断点恢复
@@ -212,8 +196,8 @@ resume 所需数据，不用删数据换取目录变小。
 
 ### 4.6 逐记录 QC 图件：默认收敛、离线全量
 
-配对的多记录分析仍保留正文配对模板选出的 7 张图，单记录原报告行为不变。所有
-成功记录的完整 Welch 频轴/PSD、逐频带逐通道功率、电极标签/可用位置、QC 指标
+配对的多记录分析仍保留正文配对模板选出的 7 张图，单记录依实际计划展示。所有
+成功记录的完整频轴/PSD、逐频带逐通道功率、电极标签/可用位置、QC 指标
 与 flags、配对角色和来源写入 `<run>/qc_record_index.json`，大数组仍走 P2 的
 `blobs/*.npy` 引用层；这一步不删除分析、不删配对、不影响严格交付。
 
@@ -302,19 +286,11 @@ lead 负责最终合并，不能把角色间的冲突静默掉。
 
 ### 8.1 用户只给文件，不说目的
 
-先识别，再给 2–3 个候选意图：
-
-```
-这组信号更像 EEG（0.75）。可以做：
-1) 静息态 alpha 功率与地形图；
-2) 事件相关电位/时频；
-3) 若你有事件标签，可做分类/连接/因果。
-你想先做哪一个？
-```
+先判断用户是否要求分析。只有文件且用途不明时，询问是否要进行该信号的基础分析。已经要求分析时，按第 4 节展示基础清单。
 
 ### 8.2 用户说“随便分析”
 
-运行 `generic_explore`（QC + PSD + 波形），报告限制，并给下一步建议；不要擅自做监督学习。
+按识别出的模态预览完整基础分析并等待确认。不要自行启用疲劳分析、条件比较、推断统计或机器学习。
 
 ### 8.3 用户要求“去掉伪迹，让分类更高”
 

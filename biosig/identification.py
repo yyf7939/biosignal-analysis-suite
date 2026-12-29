@@ -8,6 +8,7 @@ silently rounded to the most likely label.
 
 from __future__ import annotations
 
+from collections import Counter
 import math
 import re
 from typing import Iterable
@@ -148,6 +149,21 @@ def _softmax(scores: dict[str, float], temperature: float = 3.0) -> dict[str, fl
 
 
 def identify_signal(signal: Signal, hint: str | None = None) -> StreamDecision:
+    if signal.modality == "FNIRS":
+        kind = signal.metadata.get("fnirs", {}).get("kind", "unknown")
+        conflicts = []
+        if kind == "unknown" or signal.units == "unknown":
+            conflicts.append("光学层级或单位不明，仅作结构和质量检查")
+        if (hint or "").upper() in {"EEG", "EMG", "ECG"}:
+            conflicts.append("指定模态与光学数据冲突")
+        return StreamDecision(
+            signal_id=signal.signal_id, primary="FNIRS", confidence=1.0,
+            scores={"FNIRS": 1.0}, channel_groups={"FNIRS": list(range(signal.n_channels))},
+            evidence=[f"fNIRS 光学记录，层级 {kind}，单位 {signal.units}",
+                      f"{signal.n_channels} 通道，{signal.sfreq:g} Hz"],
+            conflicts=conflicts, needs_confirmation=bool(conflicts),
+            quality={"nan_ratio": float((~np.isfinite(signal.data)).mean())},
+        )
     f = extract_features(signal)
     eeg_name = _name_score(signal.ch_names, EEG_CHANNEL_RE)
     ecg_name = _name_score(signal.ch_names, ECG_CHANNEL_RE)
@@ -248,7 +264,8 @@ def identify(
     hints = hints or {}
     decisions = [identify_signal(sig, hints.get(sig.signal_id)) for sig in signals]
     primaries = [d.primary for d in decisions]
-    recording = max(set(primaries), key=primaries.count) if primaries else "UNKNOWN"
+    # Counter preserves input order when modalities tie.
+    recording = Counter(primaries).most_common(1)[0][0] if primaries else "UNKNOWN"
     notes = []
     if len(set(primaries)) > 1:
         notes.append("输入包含多种模态，按流分别编排并在报告层融合")

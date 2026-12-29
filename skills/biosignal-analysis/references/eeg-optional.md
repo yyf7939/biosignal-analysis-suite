@@ -55,19 +55,19 @@
 - 每条信号必须带有 `metadata.subject_id` 和 `metadata.task`。两个对比条件下，每位受试者每个条件须恰有一条独立的 EEG 记录。至少需要两个完整配对。
 - 报告展示对比、频带检验族、配对表、穷举或蒙特卡洛方法、实际 t 值、原始 p 值、max-T 校正 p 值、效应、效应量及配对数。
 - 效应与 t 统计量按**目标条件减基线条件**的方向报告。请求的 `[baseline, target]` 排列用于配置。
-- 默认 `paired_spectral` 节单独报告描述统计，包括均值、标准差和**心算减背景**的差值。max-T 推断在独立章节展示。
+- 明确启用配对比较后，`paired_spectral` 节单独报告描述统计，包括均值、标准差和**心算减背景**的差值。max-T 推断在独立章节展示。
 
 ## 验证命令
+
+在项目根目录运行。首个请求依赖 `examples/data/eeg_motor_imagery.npz`，可先用 `python -m biosig demo --regenerate` 生成合成输入，看到清单后停止，无需执行多模态示例。`confirmed_run.py` 会先展示新分析清单，输入 `yes` 后才开始计算。
 
 ```powershell
 python -m unittest -v tests.test_eeg_optional_tf tests.test_eeg_optional_stats
 python -m unittest -v tests.test_eeg_optional_integration
 python -m biosig plan --request examples/eeg_optional_request.json --json
-python -m biosig run --request examples/eeg_optional_request.json `
-  --out runs/eeg_optional_example --require-complete
+python examples/confirmed_run.py --request examples/eeg_optional_request.json --out runs/eeg_optional_example
 
 # 可复现的配对 max-T 请求，脚本会生成 NPZ 输入
 python examples/eeg_optional_paired_demo.py --out runs/eeg_optional_paired_demo --force
-python -m biosig run --request runs/eeg_optional_paired_demo/request.json `
-  --out runs/eeg_optional_paired_demo/run --require-complete
+python examples/confirmed_run.py --request runs/eeg_optional_paired_demo/request.json --out runs/eeg_optional_paired_demo/run
 ```

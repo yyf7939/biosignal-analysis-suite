@@ -18,28 +18,24 @@ python -c "import numpy, scipy, sklearn, matplotlib, yaml; print('deps ok')"
 
 ---
 
-## 2. 一条命令跑通
+## 2. 先预览再运行
+
+下例生成的合成请求明确选用了多个专项。若只需常规分析，可在一份独立的请求副本中把 `goal` 改为“分析这些信号”，去掉不需要的专项提示和选用配置后重新预览。
 
 ```powershell
-python -m biosig demo `
-  --out runs/demo `
-  --data examples/data `
-  --request examples/e2e_request.json `
-  --regenerate
+python -m biosig demo --out runs/demo --data examples/data --request examples/e2e_request.json --regenerate
 ```
 
-预期输出（数值会因随机种子/依赖版本略有差异）：
+首次调用生成输入并展示计划，未确认时返回 `2`，不会开始分析。核对方法、参数、预计输出和警告。确认后在同一个终端执行下面的命令，使用刚显示的确认码，不再指定 `--regenerate`。
 
-```
-generated synthetic data: examples\data
-run: run_20261214_232142_9307
-status: success
-workdir: runs\demo
-report: demo_multimodal_001_report_export_42.report
-steps: {'success': 42}
+```powershell
+$token = Read-Host '输入核对过的计划确认码，留空取消'
+if ($token) {
+    python -m biosig demo --out runs/demo --data examples/data --request examples/e2e_request.json --confirm-plan $token
+}
 ```
 
-> `report:` 后面是“步骤 ID.端口”，不是文件路径；实际文件是 `runs/demo/report.md` 和 `runs/demo/report.html`。
+成功后打开 `runs/demo/report.html`，用 `runs/demo/manifest.json` 核对步骤和交付状态。复用种子、仅改参数和只追加记录的命令见[根目录使用说明](../README.md)。
 
 ---
 
@@ -79,7 +75,7 @@ ruleset: 2026.12.14.2 (sha256:...)
 - eeg01: EEG p=0.746 needs_confirmation=False
 - emg01: EMG p=0.820 needs_confirmation=False
 - ecg01: ECG p=0.768 needs_confirmation=False
-steps: 42
+steps: <本次预览实际步骤数>
   demo_multimodal_001_qc_signal_quality_01 qc.signal_quality ...
   ...
 ```
@@ -87,16 +83,23 @@ steps: 42
 完整 JSON：
 
 ```powershell
-python -m biosig plan --request examples/e2e_request.json --json > runs/plan.json
+$plan = python -m biosig plan --request examples/e2e_request.json --json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '计划生成失败' }
+$plan.metadata.analysis_preview | ConvertTo-Json -Depth 12
+$plan.warnings
 ```
 
 ### 3.3 运行
 
 ```powershell
-python -m biosig run --request examples/e2e_request.json --out runs/manual
+if ((Read-Host '同意上述计划请输入 yes') -eq 'yes') {
+    python -m biosig run --request examples/e2e_request.json --out runs/manual --require-complete --confirm-plan $plan.metadata.analysis_preview.confirmation_token
+}
 ```
 
 ### 3.4 结果
+
+以下检查第 2 节的 `runs/demo`。若使用第 3.3 节的命令，请将目录替换为 `runs/manual`。
 
 ```powershell
 Get-ChildItem runs/demo -Recurse | Select-Object FullName,Length
@@ -106,11 +109,11 @@ Get-ChildItem runs/demo -Recurse | Select-Object FullName,Length
 
 | 文件 | 看什么 |
 |---|---|
-| `runs/demo/report.md` / `.html` | 方法、质量、结果、统计、COBIDAS/TRIPOD、可解释性/校准、AAMI、图、溯源、免责声明 |
-| `runs/demo/manifest.json` | plan、42 个 step 的状态/耗时/错误、规则集 hash |
+| `runs/demo/report.md` / `.html` | 方法、质量、实际结果、适用图件、溯源、免责声明 |
+| `runs/demo/manifest.json` | 实际计划、各步骤状态、耗时、错误、规则集哈希 |
 | `runs/demo/results.json` | 每步指标、产物摘要 |
 | `runs/demo/events.jsonl` | 运行/步骤事件 |
-| `runs/demo/figures/*.png` | 9 张图 |
+| `runs/demo/figures/*.png` | 对照 `figure_index.json` 检查实际生成的图件 |
 | `runs/demo/artifacts/*.json` | 端口摘要 |
 
 ### 3.5 真实格式快速检查
@@ -123,11 +126,7 @@ python -c "from biosig.formats import write_bids, read_bids; print('formats ok')
 python -m unittest tests.test_advanced.FormatTests -v
 ```
 
-报告会自动包含：
-
-- `## 5. 规范与合规`：COBIDAS MEEG 10 项 + TRIPOD+AI 13 项，`missing` 显式列出；
-- `## 6. 可解释性、校准与稳定性`：归因/稳定性、Brier/ECE；
-- `## 7. ECG AAMI EC57 / MIT-BIH 评价`：有逐搏标注时输出 Se/PPV/FPR；没有时显式写 missing。
+按执行结果核验相关章节。分类任务按实际输出报告模型指标。AAMI 评价需要明确要求和可用的参考心搏标注，未要求时不显示该栏目。明确请求而未完成的项目应在交付状态中说明原因。
 
 程序化读取：
 
@@ -135,29 +134,7 @@ python -m unittest tests.test_advanced.FormatTests -v
 python -c "import json; d=json.load(open('runs/demo/results.json',encoding='utf-8')); print(d['status']); [print(s['step_id'], s['metrics']) for s in d['steps'] if s['metrics']]"
 ```
 
-本次实际指标（2026-12-14）：
-
-| 指标 | 值 |
-|---|---|
-| 识别 | EEG 0.746 / EMG 0.820 / ECG 0.768 |
-| 计划/执行 | 42 / 42 success |
-| EEG epochs | 40（0 dropped） |
-| EEG 特征 | 176（80 频域 + 96 时域） |
-| LogReg CV | accuracy 1.000 |
-| CSP | accuracy 0.95 |
-| 原始波形 1D CNN | accuracy 0.65 |
-| MLP CV | accuracy 0.975 |
-| FOOOF | exponent ≈ 1.02；5 peaks |
-| 概率校准 | Brier 0.007；ECE 0.045 |
-| 置换检验 | 176 特征；min p=0.002；min FDR q=0.016 |
-| wPLI | 0.176 |
-| Granger | max F=8.00；min p=0.0011 |
-| EMG 中值频率斜率 | −0.999 Hz/s（R²=0.999） |
-| EMG 趋势 p | 0.002 |
-| ECG | 133 beats；66.8 bpm |
-| 合规 | COBIDAS 缺失 C01/C08/C09；TRIPOD 缺失 T10/T11；AAMI 缺标注显式 missing |
-
-> 合成数据分类 100% 只证明链路正确，不代表真实数据性能。
+按 `results.json` 和报告核验实际指标。合成数据只能验证计算和交付链路，不能代表真实数据上的模型表现。
 
 ### 3.6 真实附件（EMG/dynamometry Excel）
 
@@ -165,15 +142,13 @@ python -c "import json; d=json.load(open('runs/demo/results.json',encoding='utf-
 
 ```powershell
 # 单个受试者：4 个等长收缩任务 → QC/滤波/EMG 疲劳/趋势/报告
-python -m biosig run --request runs/real-data/request_sub01.json --out runs/real-data/sub-01
+python examples/confirmed_run.py --request runs/real-data/request_sub01.json --out runs/real-data/sub-01
 
 # 30 受试者队列：EMG_TA 任务 → 受试者级特征 + BBS 回归（ml.train_eval cohort 模式）
-python -m biosig run --request runs/real-data/request_cohort_bbs.json --out runs/real-data/cohort-bbs
+python examples/confirmed_run.py --request runs/real-data/request_cohort_bbs.json --out runs/real-data/cohort-bbs
 ```
 
-真实数据报告：
-- `runs/real-data/sub-01/report.html`（26 步，4 任务；无 ECG/标签，AAMI/ML 显式 missing）
-- `runs/real-data/cohort-bbs/report.html`（185 步，30 受试者；BBS 回归 R² 为负，报告如实给出）
+上面的交互脚本会在每份新请求前展示计划，收到明确确认后才执行。核对方案时应检查受试者编号、任务、标签来源和实际交叉验证切分。
 
 ---
 
@@ -184,6 +159,8 @@ python -m biosig demo
 → biosig.cli.main
 → _cmd_demo
 → generate_demo_dataset / write_demo_request
+→ 生成并展示计划，等待首次确认
+→ 核对确认码与当前方案
 → Orchestrator.run
   → plan_only
     → ingest.load_request
@@ -321,12 +298,7 @@ RuleStoreError: active ruleset checksum mismatch; refusing to route with a modif
 python -m unittest discover -s tests -v
 ```
 
-预期：
-
-```
-Ran 31 tests in ~12s
-OK
-```
+记录实际执行、跳过、失败的用例及原因。另用新请求、变更方法和只改参数分别核对启动行为。
 
 覆盖：识别、计划契约、规则绕过拒绝、受保护能力、冲突、版本/回滚/审计、规则生效、端到端报告与指标。
 

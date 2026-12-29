@@ -137,6 +137,8 @@ class QcFiguresTests(unittest.TestCase):
         self.assertEqual(figures["figure_count"], 0)
         self.assertEqual(list((self.no_flat / "qc_figures").glob("*.png")), [])
         report = (self.no_flat / "report.md").read_text(encoding="utf-8")
+        self.assertIn("每记录 Welch", report)
+        self.assertNotIn("每记录 DPSS", report)
         self.assertIn("QC 附录", report)
         self.assertNotIn("qc_psd_", report)
 

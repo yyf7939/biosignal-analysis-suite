@@ -80,6 +80,11 @@ def _write_request(root: Path, request: AnalysisRequest, name: str = "request.js
 
 
 def _cli(*args: str) -> subprocess.CompletedProcess:
+    if args[0] == "run" and "--resume" not in args:
+        plan = _cli("plan", "--request", args[args.index("--request") + 1], "--json")
+        if plan.returncode:
+            return plan
+        args = (*args, "--confirm-plan", json.loads(plan.stdout)["metadata"]["analysis_preview"]["confirmation_token"])
     return subprocess.run(
         [sys.executable, "-m", "biosig", *args],
         cwd=REPO,
@@ -99,7 +104,7 @@ class OptionalEegPlannerTests(unittest.TestCase):
                 "old_dag",
                 [SignalRecord(signal_id="s1", path=str(root / "eeg.npz"), modality_hint="EEG")],
                 {},
-                goal="EEG 静息 ITPC DFA max-T DPSS",
+                goal="EEG 静息，历史做过 ITPC DFA max-T DPSS",
             )
             plan, _dataset, _effects = Orchestrator().plan_only(request)
             capabilities = {step.capability for step in plan.steps}
@@ -107,6 +112,11 @@ class OptionalEegPlannerTests(unittest.TestCase):
                 capabilities & {"tf.itpc", "tf.multitaper", "feature.dfa", "stats.max_t", "tf.hilbert"}
             )
             self.assertNotIn("eeg_optional", plan.metadata)
+
+            # The same list as a current request must require explicit parameters.
+            request.goal = "EEG 静息 ITPC DFA max-T DPSS"
+            with self.assertRaisesRegex(PlanError, r"eeg_optional\.(itpc|dfa|max_t)"):
+                Orchestrator().plan_only(request)
 
     def test_explicit_configs_compose_optional_steps(self):
         with workspace_temp_dir("opt-plan-") as folder:
@@ -790,7 +800,11 @@ class OptionalEegCliTests(unittest.TestCase):
             self.assertTrue(any("max_t" in reason for reason in manifest["delivery_reasons"]))
             reward = (out / "report.md").read_text(encoding="utf-8")
             self.assertIn("欠交付说明", reward)
-            self.assertIn("## 3. 主要结果：可选 EEG 分析", reward)
+            # Only the time-domain baseline succeeded. Missing requested
+            # analyses belong to the delivery table, not the result heading.
+            self.assertIn("## 3. 主要结果：EEG 基础分析", reward)
+            self.assertIn("表 | EEG 全段时域特征", reward)
+            self.assertIn("表 | 显式可选分析交付", reward)
             self.assertNotIn("DPSS 静态谱配置（替换 tf.welch）", reward)
             self.assertNotIn("配对 max-T 实际结果", reward)
             self.assertNotIn("fig_itpc_reference", reward)

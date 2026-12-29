@@ -19,6 +19,7 @@ from ..contracts import (
     RunContext,
     Signal,
     SkipStep,
+    SpectralResult,
 )
 from ..registry import register
 from ..validation import feature_metadata_from_epochs, merge_feature_metadata
@@ -245,6 +246,104 @@ class Connectivity(BaseCapability):
         return ModuleResult(outputs={"connectivity": result}, metrics={"mean_strength": float(np.mean(avg))})
 
 
+def _continuous_features(signal: Signal, source: str, values: dict[str, np.ndarray]) -> FeatureSet:
+    """One row per recording. Preserve channel order and the original amplitude unit."""
+    matrix = np.column_stack(list(values.values()))
+    return FeatureSet(
+        X=matrix.reshape(1, -1),
+        feature_names=[f"{ch}_{name}" for ch in signal.ch_names for name in values],
+        sample_ids=[signal.signal_id], modality=signal.modality,
+        metadata={"source": source, "signal_id": signal.signal_id, "channels": list(signal.ch_names),
+                  "duration_s": signal.duration_s, "units": signal.units, "metrics": list(values)},
+    )
+
+
+@register("feature.eeg_basic")
+class EEGBasic(BaseCapability):
+    spec = CapabilitySpec(
+        name="feature.eeg_basic", version="1.0.0", title="脑电时域描述",
+        description="逐通道汇总完整预处理记录的均值、标准差、均方根和峰峰值。",
+        stage="feature", modalities=("EEG",),
+        input_ports={"signal": PortSpec("signal", "signal", True, "连续脑电")},
+        output_ports={"features": PortSpec("features", "features", True, "全段时域指标")},
+        params_schema={"type": "object", "properties": {}, "additionalProperties": False},
+    )
+
+    def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
+        signal = as_signal(inputs["signal"])
+        x = finite(signal.data)
+        features = _continuous_features(signal, self.spec.name, {
+            "mean": x.mean(axis=1), "std": x.std(axis=1),
+            "rms": np.sqrt(np.mean(x**2, axis=1)), "peak_to_peak": np.ptp(x, axis=1),
+        })
+        return ModuleResult(outputs={"features": features}, metrics={"duration_s": signal.duration_s})
+
+
+@register("feature.emg_basic")
+class EMGBasic(BaseCapability):
+    spec = CapabilitySpec(
+        name="feature.emg_basic", version="1.0.0", title="肌电基础指标",
+        description="逐通道计算全段 RMS、MAV、iEMG、Welch 功率谱、中值频率和平均频率。",
+        stage="feature", modalities=("EMG",),
+        input_ports={"signal": PortSpec("signal", "signal", True, "连续肌电")},
+        output_ports={"features": PortSpec("features", "features", False, "全段肌电指标"),
+                      "spectral": PortSpec("spectral", "spectral", False, "肌电功率谱")},
+        params_schema={"type": "object", "properties": {
+            "nperseg": {"type": "integer", "minimum": 8}, "band": {"type": "array"},
+            "metrics": {"type": "array", "minItems": 1, "uniqueItems": True,
+                        "items": {"enum": ["rms", "mav", "iemg", "mdf", "mnf", "psd"]}},
+        }, "additionalProperties": False},
+    )
+
+    def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
+        signal = as_signal(inputs["signal"])
+        x = finite(signal.data)
+        supported = {"rms", "mav", "iemg", "mdf", "mnf", "psd"}
+        selected = set(params.get("metrics", supported))
+        if not selected or selected - supported:
+            raise ValueError("肌电基础指标必须从 rms、mav、iemg、mdf、mnf、psd 中选取")
+        values, outputs, warnings = {}, {}, []
+        details = {"duration_s": signal.duration_s}
+        if "rms" in selected:
+            values["rms"] = np.sqrt(np.mean(x**2, axis=1))
+        if selected & {"mav", "iemg"}:
+            rectified = np.abs(x)
+            if "mav" in selected:
+                values["mav"] = rectified.mean(axis=1)
+            if "iemg" in selected:
+                values["iemg"] = rectified.sum(axis=1) / signal.sfreq
+        if selected & {"mdf", "mnf", "psd"}:
+            lo, hi = map(float, params.get("band", [20, min(450.0, .45 * signal.sfreq)]))
+            if not 0 <= lo < hi <= signal.sfreq / 2:
+                raise ValueError("肌电频带应在奈奎斯特频率范围内且下限小于上限")
+            width = min(signal.n_samples, int(params.get("nperseg", 1024)))
+            freqs, psd = _welch_rows(x, signal.sfreq, width)
+            details.update(nperseg=width, band_hz=[lo, hi])
+            outputs["spectral"] = SpectralResult(
+                freqs=freqs, psd=psd, ch_names=list(signal.ch_names), method="welch",
+                metadata={"modality": "EMG", "signal_id": signal.signal_id, "units": signal.units, **details},
+            )
+            if selected & {"mdf", "mnf"}:
+                mask = (freqs >= lo) & (freqs <= hi)
+                f, p = freqs[mask], psd[:, mask]
+                available = (p.sum(axis=1) > 0) & (f.size >= 2)
+                # Flat channels have no spectral centroid. Avoid a fictitious 0 Hz.
+                if "mdf" in selected:
+                    values["median_frequency_hz"] = np.where(available, _median_frequency_rows(f, p), np.nan)
+                if "mnf" in selected:
+                    values["mean_frequency_hz"] = np.where(available, _mean_frequency_rows(f, p), np.nan)
+                omitted = [name for name, valid in zip(signal.ch_names, available) if not valid]
+                if omitted:
+                    warnings.append(f"{', '.join(omitted)} 缺少可用频谱，无法估计频率指标。")
+        if values:
+            features = _continuous_features(signal, self.spec.name, values)
+            features.metadata.update(**details, warnings=warnings)
+            if "iemg" in selected:
+                features.metadata["integral_units"] = f"{signal.units}·s"
+            outputs["features"] = features
+        return ModuleResult(outputs=outputs, warnings=warnings, metrics=details)
+
+
 @register("feature.hrv")
 class HRVFeatures(BaseCapability):
     spec = CapabilitySpec(
@@ -259,6 +358,9 @@ class HRVFeatures(BaseCapability):
         params_schema={
             "type": "object",
             "properties": {
+                "basic": {"type": "boolean"},
+                "heart_only": {"type": "boolean"},
+                "r_detector": {"type": "string", "enum": ["adaptive_qrs", "legacy"]},
                 "fs_interp": {"type": "number", "minimum": 1},
                 "lf": {"type": "array"},
                 "hf": {"type": "array"},
@@ -275,7 +377,12 @@ class HRVFeatures(BaseCapability):
     def run(self, ctx: RunContext, inputs, params) -> ModuleResult:
         signal = as_signal(inputs["signal"])
         ecg = _ecg_channel(signal)
-        peaks = _detect_r_peaks(ecg, signal.sfreq)
+        heart_only = params.get("heart_only", False)
+        basic = heart_only or params.get("basic", False)
+        detector = params.get("r_detector", "adaptive_qrs" if basic else "legacy")
+        peaks = _detect_r_peaks(ecg, signal.sfreq, min_peaks=2 if basic else 5,
+                                adaptive=detector == "adaptive_qrs")
+        n_detected = len(peaks)
         rr = np.diff(peaks) / signal.sfreq * 1000.0
         rr_original = rr.copy()
         if params.get("remove_ectopic", True):
@@ -285,29 +392,53 @@ class HRVFeatures(BaseCapability):
             )
         else:
             removed = 0
-        if len(rr) < 5:
-            raise SkipStep(f"only {len(rr)} valid RR intervals; HRV needs at least 5")
+        if not len(rr) or (not basic and len(rr) < 5):
+            raise SkipStep(f"only {len(rr)} valid RR intervals")
+        warnings = []
+        if basic and removed > 0.1 * len(rr_original):
+            warnings.append("RR 校正次数超过原始间期数的 10%，请复核心搏定位和信号质量。")
         times = (peaks[0] / signal.sfreq) + np.cumsum(rr) / 1000.0
-        metrics = _hrv_metrics(rr)
+        if heart_only:
+            mean_rr = float(np.mean(rr))
+            features = FeatureSet(
+                X=np.asarray([[mean_rr, 60000. / mean_rr]]),
+                feature_names=["mean_nn_ms", "mean_hr_bpm"], sample_ids=[signal.signal_id], modality="ECG",
+                metadata={"source": self.spec.name, "signal_id": signal.signal_id, "heart_only": True,
+                          "r_detector": detector, "warnings": warnings,
+                          "rr_ms": rr.tolist(), "rr_times_s": times.tolist(), "ectopic_removed": int(removed),
+                          "rr_original_ms": rr_original.tolist(), "r_peaks_s": (peaks / signal.sfreq).tolist(),
+                          "correction": method if params.get("remove_ectopic", True) else "none"},
+            )
+            return ModuleResult(outputs={"features": features},
+                                metrics={"n_beats": n_detected, "mean_hr_bpm": 60000. / mean_rr}, warnings=warnings)
+        metrics = _hrv_metrics(rr, nonlinear=not basic)
         fs_interp = float(params.get("fs_interp", 4.0))
         t_uniform = np.arange(times[0], times[-1], 1.0 / fs_interp)
-        if len(t_uniform) < 8:
-            raise SkipStep("RR series is too short for spectral HRV")
-        rr_uniform = np.interp(t_uniform, times, rr)
-        freqs, psd = sps.welch(rr_uniform - np.mean(rr_uniform), fs=fs_interp, nperseg=min(256, len(rr_uniform)))
         lf_band = tuple(params.get("lf", [0.04, 0.15]))
         hf_band = tuple(params.get("hf", [0.15, 0.4]))
-        lf = _band(freqs, psd, lf_band[0], lf_band[1])
-        hf = _band(freqs, psd, hf_band[0], hf_band[1])
-        total = _band(freqs, psd, 0.003, 0.4)
-        metrics.update(
-            {
-                "lf_power_ms2": float(lf),
-                "hf_power_ms2": float(hf),
-                "lf_hf_ratio": float(lf / (hf + 1e-12)),
-                "total_power_ms2": float(total),
-            }
-        )
+        width = min(256, len(t_uniform))
+        freqs = np.fft.rfftfreq(width, d=1.0 / fs_interp) if width else np.array([])
+        # Each trapezoidal band integral requires two in-band frequency bins.
+        sparse = any(np.count_nonzero((freqs >= lo) & (freqs < hi)) < 2
+                     for lo, hi in (lf_band, hf_band))
+        if basic and (len(rr) < 5 or sparse):
+            freqs = psd = np.array([])
+            warnings.append("记录过短或带内频点不足，未计算频域 HRV。")
+        elif width < 8:
+            raise SkipStep("RR series is too short for spectral HRV")
+        else:
+            rr_uniform = np.interp(t_uniform, times, rr)
+            freqs, psd = sps.welch(rr_uniform - np.mean(rr_uniform), fs=fs_interp, nperseg=width)
+            lf = float(_band(freqs, psd, *lf_band))
+            hf = float(_band(freqs, psd, *hf_band))
+            metrics.update(lf_power_ms2=lf, hf_power_ms2=hf)
+            if not basic:
+                metrics["lf_hf_ratio"] = lf / (hf + 1e-12)
+                metrics["total_power_ms2"] = float(_band(freqs, psd, 0.003, 0.4))
+            elif hf > 0:
+                metrics["lf_hf_ratio"] = lf / hf
+            else:
+                warnings.append("HF 功率为零，LF/HF 无定义。")
         names = list(metrics.keys())
         X = np.asarray([[metrics[name] for name in names]], dtype=np.float64)
         features = FeatureSet(
@@ -324,12 +455,15 @@ class HRVFeatures(BaseCapability):
                 "psd_power": psd.tolist(),
                 "ectopic_removed": int(removed),
                 "rr_original_ms": rr_original.tolist(),
-                "correction": params.get("correction", "kubios"),
+                "correction": method if params.get("remove_ectopic", True) else "none",
+                "source": self.spec.name, "basic": basic, "signal_id": signal.signal_id, "r_detector": detector,
+                "lf": list(lf_band), "hf": list(hf_band), "warnings": warnings,
             },
         )
         return ModuleResult(
             outputs={"features": features},
-            metrics={"n_beats": len(rr) + 1, "mean_hr_bpm": metrics["mean_hr_bpm"]},
+            metrics={"n_beats": n_detected, "mean_hr_bpm": metrics["mean_hr_bpm"]},
+            warnings=warnings,
         )
 
 
@@ -408,9 +542,10 @@ class EMGFatigue(BaseCapability):
                 "window_s": window,
                 "overlap": overlap,
                 "fatigue_slopes": slopes,
+                "units": signal.units,
                 "band_hz": [lo, hi],
-                "subject_id": signal.metadata.get("subject_id"),
-                "task": signal.metadata.get("task"),
+                "subject_id": signal.metadata.get("subject_id") or (signal.metadata.get("request_metadata") or {}).get("subject_id"),
+                "task": signal.metadata.get("task") or (signal.metadata.get("request_metadata") or {}).get("task"),
                 "signal_id": signal.signal_id,
             },
         )
@@ -531,9 +666,11 @@ class ERP(BaseCapability):
         if len(classes) < 2:
             raise SkipStep("ERP requires two classes")
         contrast = params.get("contrast", [classes[1], classes[0]])
+        if len(contrast) != 2 or str(contrast[0]) == str(contrast[1]):
+            raise ValueError("ERP contrast must specify two distinct labels")
         c1, c0 = str(contrast[0]), str(contrast[1])
-        if c1 not in [str(c) for c in classes] or c0 not in [str(c) for c in classes]:
-            c1, c0 = str(classes[-1]), str(classes[0])
+        if not {c1, c0} <= set(map(str, classes)):
+            raise SkipStep(f"ERP contrast {c1} - {c0} missing from retained epochs")
         avg1 = np.mean(epochs.data[np.asarray([str(v) for v in y]) == c1], axis=0)
         avg0 = np.mean(epochs.data[np.asarray([str(v) for v in y]) == c0], axis=0)
         diff = avg1 - avg0
@@ -556,7 +693,7 @@ class ERP(BaseCapability):
             data=diff,
             sfreq=epochs.sfreq,
             ch_names=list(epochs.ch_names),
-            units="uV",
+            units=epochs.metadata.get("units", "uV"),
             modality=epochs.modality,
             signal_id=f"{epochs.metadata.get('source', 'erp')}_diff",
             metadata={"times": epochs.times.tolist(), "contrast": [c1, c0]},
@@ -615,16 +752,29 @@ def _ecg_channel(signal: Signal) -> np.ndarray:
     return finite(signal.data[int(np.argmax(np.std(signal.data, axis=1)))])
 
 
-def _detect_r_peaks(x: np.ndarray, sfreq: float) -> np.ndarray:
+def _detect_r_peaks(x: np.ndarray, sfreq: float, min_peaks: int = 5, *, adaptive: bool = False) -> np.ndarray:
     nyq = sfreq / 2
     hi = min(15.0, 0.9 * nyq)
     sos = sps.butter(2, [5.0 / nyq, hi / nyq], btype="bandpass", output="sos")
     q = sps.sosfiltfilt(sos, x)
-    span = np.percentile(q, 99) - np.percentile(q, 1)
-    peaks, _ = sps.find_peaks(
-        q, distance=max(1, int(0.28 * sfreq)), prominence=max(1e-9, 0.05 * span)
-    )
-    if len(peaks) < 5:
+    distance = max(1, int(0.28 * sfreq))
+    if adaptive:
+        # The QRS band is bipolar. T waves and noise can clear the old fixed
+        # prominence floor, especially in long RR intervals. Compare each
+        # candidate with strong neighbours, independent of lead polarity.
+        envelope = np.abs(q)
+        candidates, props = sps.find_peaks(envelope, distance=distance, prominence=1e-9)
+        prominence = props["prominences"]
+        left = np.searchsorted(candidates, candidates - 5 * sfreq)
+        right = np.searchsorted(candidates, candidates + 5 * sfreq, side="right")
+        noise = np.median(np.abs(q - np.median(q)))
+        thresholds = np.array([max(4 * noise, .35 * np.percentile(prominence[a:b], 85))
+                               for a, b in zip(left, right)])
+        peaks = candidates[prominence >= thresholds]
+    else:
+        span = np.percentile(q, 99) - np.percentile(q, 1)
+        peaks, _ = sps.find_peaks(q, distance=distance, prominence=max(1e-9, 0.05 * span))
+    if len(peaks) < min_peaks:
         raise SkipStep(f"R-peak detection found only {len(peaks)} peaks")
     # Refine on the filtered ECG: take the local maximum of |x| near each peak.
     refined = []
@@ -672,25 +822,21 @@ def _remove_ectopic(rr: np.ndarray, peaks: np.ndarray) -> tuple[np.ndarray, np.n
     return rr2, peaks[np.unique(peak_idx)], removed
 
 
-def _hrv_metrics(rr_ms: np.ndarray) -> dict[str, float]:
+def _hrv_metrics(rr_ms: np.ndarray, *, nonlinear: bool = True) -> dict[str, float]:
     rr = np.asarray(rr_ms, dtype=np.float64)
     diff = np.diff(rr)
     sdnn = float(np.std(rr, ddof=1)) if len(rr) > 1 else 0.0
     rmssd = float(np.sqrt(np.mean(diff**2))) if len(diff) else 0.0
     pnn50 = float(np.mean(np.abs(diff) > 50.0) * 100.0) if len(diff) else 0.0
     mean_nn = float(np.mean(rr))
-    sd1 = float(np.sqrt(0.5) * np.std(diff, ddof=1)) if len(diff) > 1 else 0.0
-    sd2 = float(np.sqrt(max(0.0, 2 * sdnn**2 - 0.5 * np.std(diff, ddof=1) ** 2))) if len(diff) > 1 else 0.0
-    return {
-        "mean_nn_ms": mean_nn,
-        "mean_hr_bpm": 60000.0 / (mean_nn + 1e-12),
-        "sdnn_ms": sdnn,
-        "rmssd_ms": rmssd,
-        "pnn50": pnn50,
-        "sd1_ms": sd1,
-        "sd2_ms": sd2,
-        "sd1_sd2_ratio": sd1 / (sd2 + 1e-12),
-    }
+    values = {"mean_nn_ms": mean_nn, "mean_hr_bpm": 60000.0 / (mean_nn + 1e-12)}
+    if len(diff):
+        values.update(sdnn_ms=sdnn, rmssd_ms=rmssd, pnn50=pnn50)
+    if nonlinear:
+        sd1 = float(np.sqrt(0.5) * np.std(diff, ddof=1)) if len(diff) > 1 else 0.0
+        sd2 = float(np.sqrt(max(0.0, 2 * sdnn**2 - 0.5 * np.std(diff, ddof=1) ** 2))) if len(diff) > 1 else 0.0
+        values.update(sd1_ms=sd1, sd2_ms=sd2, sd1_sd2_ratio=sd1 / (sd2 + 1e-12))
+    return values
 
 
 def _median_frequency(freqs: np.ndarray, psd: np.ndarray) -> float:

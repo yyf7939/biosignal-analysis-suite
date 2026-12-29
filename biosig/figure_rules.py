@@ -216,6 +216,12 @@ def _qc(records, quality):
     return fig
 
 
+def stage_label(entry):
+    if (entry.get("components") or {}).get("converged") is False:
+        return "ICA 未收敛"
+    return STAGES[entry["capability"]]
+
+
 def _wave(rec, sid):
     stages = [name for name in STAGES if name in rec]
     if len(stages)<2 or stages[0] != "qc.signal_quality":
@@ -230,7 +236,7 @@ def _wave(rec, sid):
     fig, axes = _new(len(stages), height=1.05*len(stages)+.65, sharex=True, sharey=True)
     for j, k in enumerate(stages):
         ax = axes[j,0]
-        label = STAGES[k]
+        label = stage_label({"capability": k, "components": rec[k].get("components")})
         p = rec[k]["params"]
         if k == "filter.bandpass":
             label += f'\n{p["l_freq"]:g}–{p["h_freq"]:g} Hz'
@@ -279,7 +285,7 @@ def _wave_chain(chain, sid):
     for index, item in enumerate(chain):
         capability = item["capability"]
         params = item.get("params") or {}
-        label = STAGES[capability]
+        label = stage_label(item)
         if capability == "filter.bandpass":
             low = params.get("l_freq")
             high = params.get("h_freq")
@@ -314,8 +320,10 @@ def _wave_chain(chain, sid):
 
 
 def _ica(sources, ids):
-    if not all(sources.get(s,{}).get("artifact.ica",{}).get("components") for s in ids):
-        return None
+    for sid in ids:
+        summary = sources.get(sid, {}).get("artifact.ica", {}).get("components")
+        if not summary or summary.get("converged") is False:
+            return None
     fig, axes = _new(cols=2, height=3.35)
     for ax,s,condition in zip(axes[0],ids,TASKS):
         entry = sources[s]["artifact.ica"]
@@ -333,6 +341,44 @@ def _ica(sources, ids):
         ax.set_xticks(range(0,len(values),max(1,len(values)//10)))
         ax.set_xlabel(f"独立成分编号（从 0 开始）  ·  虚线为阈值 {threshold:g}")
         _axes(ax,"超额峰度")
+    return fig
+
+
+def _ica_wave_pairs(sources, ids, stages):
+    """Resolve the exact input of each ICA step, including pass-throughs."""
+    pairs = []
+    for sid in ids:
+        out = sources.get(sid, {}).get("artifact.ica", {})
+        parent = (out.get("inputs") or {}).get("signal", "").partition(".")[0]
+        before = stages.get(parent)
+        if not before or not out.get("components"):
+            return []
+        if before["signal_id"] != sid or any(
+            before[k] != out[k] for k in ("channel", "fs", "units")
+        ):
+            return []
+        if len(before["samples"]) != len(out["samples"]) or not len(out["samples"]):
+            return []
+        pairs.append((before, out))
+    return pairs
+
+
+def _ica_wave_figure(pairs):
+    if len(pairs) != 2:
+        return None
+    fig, axes = _new(rows=2, height=4.7)
+    for ax, (before, out), task in zip(axes[:, 0], pairs, TASKS):
+        comp = out["components"]
+        status = ("未收敛，保留输入信号" if comp.get("converged") is False
+                  else f"已收敛，剔除 {len(comp['removed_components'])} 个成分")
+        t = np.arange(len(out["samples"])) / out["fs"]
+        ax.plot(t, before["samples"], color=INK, lw=1.3, label="输入")
+        ax.plot(t, out["samples"], color=OCHRE, lw=1, ls="--", label="输出")
+        ax.set_title(f"{task}  /  {out['signal_id']}  ·  {out['channel']}  ·  {status}", loc="left")
+        ax.legend(loc="lower right", bbox_to_anchor=(1, 1), borderaxespad=0, ncol=2)
+        ax.margins(x=0)
+        _axes(ax, f"振幅 ({_units(out['units'])})")
+    axes[-1, 0].set_xlabel("时间 (s)")
     return fig
 
 
@@ -476,6 +522,8 @@ def _ica_removed_sentence(chain) -> str:
     )
     if entry is None:
         return "ICA 剔除数未提供。"
+    if (entry.get("components") or {}).get("converged") is False:
+        return "FastICA 未收敛，保留输入信号，ICA 实际剔除 0 个成分。"
     removed = ((entry.get("components") or {}).get("removed_components") or [])
     return f"ICA 实际剔除 {len(removed)} 个成分。"
 
@@ -575,10 +623,20 @@ def paired_figures(ctx, bundle, paired):
         )
         + "两次分解的编号相互独立，纵轴分别定标。"
     )
+    fallback_ids = [
+        sid for sid in ids
+        if (sources.get(sid, {}).get("artifact.ica", {}).get("components") or {}).get("converged") is False
+    ]
+    if fallback_ids:
+        wave_pairs = _ica_wave_pairs(sources, ids, ctx.metadata.get("_figure_stage_records", {}))
+        ica_caption = (
+            prefix + "ICA 步骤输入与输出波形（起始至多 4 秒，实线为输入，虚线为输出）。"
+            + "、".join(fallback_ids) + " 的 FastICA 未收敛，未剔除成分，输入与输出重合。"
+        )
     jobs=[
         ("quality","有效配对记录的原始时长、坏道数与工频功率占比；横向轻微错位仅用于减少重叠。",lambda:_qc(records,qc),records),
         ("pipeline",pipeline_caption,lambda:_wave_chain(pipeline_chain,ids[0]) if pipeline_chain else None,ids[:1]),
-        ("ica",ica_caption,lambda:_ica(sources,ids),ids),
+        ("ica",ica_caption,lambda:_ica_wave_figure(wave_pairs) if fallback_ids else _ica(sources,ids),ids),
         ("spectrum",spectrum_caption,lambda:_psd(pair,ids),ids),
         ("electrodes",electrodes_caption,lambda:_maps(pair,ids),ids),
         ("differences","每点为一名受试者的频带功率差，菱形为均值；横向轻微错位仅用于减少重叠。至少两对时误差线为样本标准差。仅作描述。",lambda:_paired_plot(paired),records),
@@ -596,6 +654,8 @@ def paired_figures(ctx, bundle, paired):
         metadata={"svg":paths["svg"],"signal_ids":used,"modality":"EEG"}
         if key == "pipeline":
             metadata["source_steps"]=[item["step"] for item in pipeline_chain]
+        elif key == "ica" and fallback_ids:
+            metadata["source_steps"] = [entry["step"] for pair_entries in wave_pairs for entry in pair_entries]
         elif key in {"ica", "quality"}:
             cap = "artifact.ica" if key == "ica" else "qc.signal_quality"
             metadata["source_steps"]=[sources[s][cap]["step"] for s in used if cap in sources.get(s,{})]

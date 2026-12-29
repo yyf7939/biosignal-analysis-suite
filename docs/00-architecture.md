@@ -391,26 +391,29 @@ AnalysisPlan:
 
 ### M2 意图解析（`intents.py`）
 
-- **职责**：把自然语言目的映射为意图；支持多意图、每模态兜底、提示词增强。
+- **职责**：从用户目标解析分析范围。新请求默认采用完整基础分析，点名专项时追加，明确“只做”时仅保留专项与必要依赖。
 - **输入**：`goal: str`、检测到的模态集合、`intent_hints`。
 - **输出**：`IntentResolution(matches: list[IntentMatch], unmatched_goal, notes)`。
 - **依赖**：`contracts.Intent`；无状态。
-- **调用关系**：M1 → M2 → M18（规则可加 `route_hint`）→ M3。
+- **调用关系**：M1 → M2 → M18 → M3。规则的 `route_hint` 及任务标签不能独立授权专项。
 - **替换点**：可接入 LLM/embedding 分类器；只要输出 `IntentMatch(intent_id, modality, score, source)`。
-- **失败模式**：无命中 → 每模态 `generic.explore`；不会中断。
+- **范围控制**：无指定专项时按信号模态执行基础清单。先展示计划，首次分析或增删方法时等用户确认。
 
 意图目录（节选）：
 
 | intent_id | 模态 | 触发词（节选） | 模板 |
 |---|---|---|---|
+| `eeg.basic` | EEG | 常规脑电、基础分析 | `eeg_basic` |
+| `emg.basic` | EMG | 常规肌电、基础分析 | `emg_basic` |
+| `ecg.basic` | ECG | 常规心电、基础分析 | `ecg_basic` |
 | `eeg.resting_power` | EEG | 静息、resting、alpha、功率、PSD | `eeg_resting_power` |
 | `eeg.motor_imagery` | EEG | 运动想象、motor imagery、MI、BCI | `eeg_motor_imagery` |
 | `eeg.connectivity` | EEG | 连接、coherence、wPLI、网络 | `eeg_connectivity` |
 | `eeg.causal` | EEG | 因果、Granger、有效连接 | `eeg_causal` |
 | `eeg.erp` | EEG | ERP、事件相关、诱发电位 | `eeg_erp` |
 | `eeg.time_frequency` | EEG | 时频、ERSP、小波 | `eeg_time_frequency` |
-| `emg.fatigue` | EMG | 疲劳、fatigue、中值频率 | `emg_fatigue` |
-| `emg.activation` | EMG | 激活、onset、包络 | `emg_activation` |
+| `emg.fatigue` | EMG | 疲劳、fatigue | `emg_fatigue` |
+| `emg.activation` | EMG | 激活起点、onset | `emg_activation` |
 | `emg.gesture` | EMG | 手势、gesture、假肢 | `emg_gesture` |
 | `ecg.hrv` | ECG | HRV、心率变异、LF/HF | `ecg_hrv` |
 | `ecg.arrhythmia` | ECG | 心律失常、房颤、早搏 | `ecg_arrhythmia` |
@@ -717,7 +720,7 @@ line_noise_ratio
 | `ecg.hrv` | `ecg_hrv` | QC → 带通 → 陷波 → R 峰/RR → HRV → 描述统计 → HRV 图 |
 | `ecg.arrhythmia` | `ecg_arrhythmia` | 预处理 → HRV + 形态 → 合并 → RF CV |
 | `ecg.morphology` | `ecg_morphology` | 预处理 → 逐搏形态 → 波形 |
-| `generic.explore` | `generic_explore` | QC → 基础滤波 → PSD/波形 |
+| `generic.explore` | `generic_explore` | QC → 预处理 → 对应模态的基础指标及图件 |
 
 ### 5.4 补充环节：理由与插入位置
 
@@ -1026,7 +1029,7 @@ python -m biosig rules verify-audit
 ```json
 {
   "request_id": "demo_multimodal_001",
-  "goal": "请分析这组多模态生理信号：EEG 做左右手运动想象分类，并检验 C3/C4 的 Granger 因果连接；EMG 评估肌肉疲劳（中值频率是否随时间下降）；ECG 做心率变异性分析。输出图表、统计检验和可复现报告。",
+  "goal": "请分析这组多模态生理信号：EEG 做左右手运动想象分类、深度学习、功能连接与置换检验，并检验 C3/C4 的 Granger 因果连接；EMG 评估肌肉疲劳（中值频率是否随时间下降）；ECG 做心率变异性分析。输出图表、疲劳趋势检验、统计检验和可复现报告。",
   "signals": [
     {"signal_id": "eeg01", "path": "data/eeg_motor_imagery.npz"},
     {"signal_id": "emg01", "path": "data/emg_fatigue.npz"},
@@ -1070,14 +1073,16 @@ biosig.cli.main(["demo", ...])
       │  ├─ MethodSelector.select(request, identification, intents, signals)
       │  │  ├─ PlanBuilder.add(qc.signal_quality)
       │  │  ├─ add_eeg_preprocess -> bandpass/notch/reference/ICA
-      │  │  ├─ build_eeg_motor_imagery -> welch/fooof/events/features/PCA/ML/attribution/calibration/CSP/CNN/stats
+      │  │  ├─ _basic_branch -> feature.eeg_basic / tf.welch / PSD 与地形图
+      │  │  ├─ build_eeg_motor_imagery -> 事件、时域和频域特征、点名的分类与统计
       │  │  ├─ build_eeg_causal -> epoch.fixed/granger/viz
       │  │  ├─ build_eeg_connectivity -> feature.connectivity/viz
-      │  │  ├─ add_emg_preprocess -> bandpass/notch/emg_fatigue/trend/viz
-      │  │  ├─ add_ecg_preprocess -> bandpass/notch/hrv/describe/viz
+      │  │  ├─ add_emg_preprocess -> _basic_branch -> emg_basic、包络、频谱及点名的疲劳和趋势检验
+      │  │  ├─ add_ecg_preprocess -> _basic_branch -> HRV 与可用图件
       │  │  ├─ _add_report_sink -> bundle.collect/report.export
       │  │  └─ finalize: refs / QC / protected / topological
-      │  └─ AnalysisPlan (42 steps, ruleset pinned)
+      │  └─ AnalysisPlan（固定规则版本）
+      ├─ review.preview -> 列出实际项目并核对确认码，未确认时在这里停止
       ├─ ArtifactStore(workdir)
       ├─ for step in plan.steps:
       │  ├─ _resolve_inputs(step.inputs)
@@ -1098,29 +1103,18 @@ biosig.cli.main(["demo", ...])
 | `..._filter_notch_03` | `filter.notch` | `02.signal` | `50 Hz, Q=30` | 工频抑制 |
 | `..._preprocess_reference_04` | `preprocess.reference` | `03.signal` | `average` | 减少参考公共成分 |
 | `..._artifact_ica_05` | `artifact.ica` | `04.signal` | `n_components=7` | 去眼电/肌电伪迹 |
-| `..._causal_granger_07` | `causal.granger` | `06.epochs` | `C3/C4, maxlag=5` | 因果方向 |
-| `..._tf_welch_09` | `tf.welch` | `05.signal` | `nperseg=1024` | PSD 概览 |
-| `..._feature_fooof_11` | `feature.fooof` | `09.spectral` | `1–45 Hz` | 1/f 与峰值分离 |
-| `..._epoch_events_12` | `epoch.events` | `05.signal` | `-0.5–1.5 s` | 事件锁时分段 |
-| `..._feature_spectral_13` | `feature.spectral` | `12.epochs` | 5 频段 | 频域特征 |
-| `..._feature_time_domain_14` | `feature.time_domain` | `12.epochs` | Hjorth+熵 | 时域/复杂度 |
-| `..._feature_merge_15` | `feature.merge` | `13/14.features` | — | 合并 176 维 |
-| `..._ml_train_eval_18` | `ml.train_eval` | `15.features` | `logreg, cv=5, PCA in CV` | 分类评估 + Brier/ECE |
-| `..._explain_attribution_21` | `explain.attribution` | `15.features`, `18.model` | permutation | 归因/稳定性 |
-| `..._viz_calibration_22` | `viz.calibration` | `18.model` | 8 bins | 校准曲线 |
-| `..._ml_spatial_eval_23` | `ml.spatial_eval` | `12.epochs` | CSP, cv=5 | 空间滤波基线 |
-| `..._dl_cnn_24` | `dl.cnn` | `12.epochs` | 1D CNN | 原始波形基线 |
-| `..._stats_permutation_test_26` | `stats.permutation_test` | `15.features` | `500 perm, FDR` | 逐特征检验 |
-| `..._feature_connectivity_27` | `feature.connectivity` | `06.epochs` | `wPLI 8–13 Hz` | 功能连接 |
-| `..._feature_emg_fatigue_32` | `feature.emg_fatigue` | EMG 滤波信号 | `1 s, 50% overlap` | 疲劳斜率 |
-| `..._stats_trend_33` | `stats.trend` | `32.features` | `EMG1 MF` | 趋势检验 |
-| `..._feature_hrv_38` | `feature.hrv` | ECG 滤波信号 | `4 Hz 插值` | HRV 指标 |
-| `..._bundle_collect_41` | `bundle.collect` | 24 个终端结果 | — | 汇总 |
-| `..._report_export_42` | `report.export` | `41.bundle` | MD+HTML | 报告 + 合规/解释章节 |
+| `..._feature_eeg_basic_...` | `feature.eeg_basic` | 预处理 EEG | 全段 | 逐通道时域描述 |
+| `..._tf_welch_...` | `tf.welch` | 预处理 EEG | Hann 窗 | 估计功率谱与频带功率 |
+| `..._feature_emg_basic_...` | `feature.emg_basic` | 预处理 EMG | 逐通道全段 | 肌电幅值和频谱 |
+| `..._feature_emg_fatigue_...` | `feature.emg_fatigue` | 预处理 EMG | 1 s 窗、50% 重叠 | 用户要求的疲劳分析 |
+| `..._stats_trend_...` | `stats.trend` | 疲劳特征 | 中值频率 | 用户要求的趋势检验 |
+| `..._feature_hrv_...` | `feature.hrv` | 预处理 ECG | RR 校正 | 心率与可用 HRV 指标 |
 
-> 完整 42 步列表见 `runs/demo/manifest.json`。
+步骤编号随请求而变。对照 `plan --json` 的 `metadata.analysis_preview` 与运行后的 `manifest.json`，分别核对承诺和实际交付。
 
-### 7.4 实际结果（2026-12-14 运行）
+### 7.4 过往合成数据运行（2026-12-14）
+
+下表记录当时的示例。当前版本的基础分析关闭学习、统计推断和连接分析等专项，使用 `demo` 时仅追加示例中明确指定的项目。
 
 | 指标 | 值 |
 |---|---|
@@ -1226,7 +1220,7 @@ def _load_edf(path, record):
 | 规则不能绕过选择器 | 6.9 + 测试 | `test_bypass_effect_is_rejected` 等 |
 | 规则不能无记录改流程 | 版本目录不可变 + audit + pin hash | `test_version_activation_rollback_and_audit` |
 | 可单独替换模块 | 注册表 + 端口契约 | 第 8 节；`registry.py` |
-| 可运行 | `python -m biosig demo` | 54/54 测试通过 |
+| 可运行 | `python -m biosig demo` 预览，确认后传入 `--confirm-plan` | 核对输出目录和运行清单 |
 
 ---
 

@@ -5,7 +5,7 @@
 ```json
 {
   "request_id": "analysis_001",
-  "goal": "EEG 运动想象分类，并检验 C3/C4 因果连接；EMG 疲劳；ECG HRV",
+  "goal": "请完成 EEG 基础分析",
   "signals": [
     {
       "signal_id": "eeg01",
@@ -70,6 +70,9 @@ python -m biosig plan --request <request.json> --json
 ```
 
 - [ ] 每条信号从 `qc.signal_quality` 开始。
+- [ ] 普通任务只选该模态的基础分析。点名专项时保留基础并追加专项。明确要求“只做”才精简至必要步骤。
+- [ ] 任务标签、文件名、已有事件和规则建议未擅自开启专项。排除的项目没有出现在可执行步骤中。
+- [ ] 已将 `metadata.analysis_preview` 中的项目、主要输出和已知限制告知用户。首次分析已等待用户明确确认。
 - [ ] 计划意图与用户目标一致，无遗漏或多余分支。
 - [ ] 已安排必需步骤，例如工频噪声偏高时的陷波。
 - [ ] 去除或禁止某步骤后，下游端口仍有可用输入。
@@ -81,9 +84,11 @@ python -m biosig plan --request <request.json> --json
 ## 5. 执行与交付状态
 
 ```powershell
-python -m biosig run --request <request.json> --out runs/<name> --require-complete --json
+python -m biosig run --request <request.json> --out runs/<name> --confirm-plan <已确认计划的确认码> --require-complete --json
 ```
 
+- 首次运行缺少有效计划确认码时返回 `2`，没有开始分析。回到计划审查，将用户确认过的 `metadata.analysis_preview.confirmation_token` 传给 `--confirm-plan`。
+- 复用时先预检并告知种子、清单及差异。仅换数据、追加合规记录、按原方案复跑或修改已有参数时直接执行。若 `reuse --check-only --json` 显示增删或替换方法，等待用户确认后使用 `analysis_preview.confirmation_token`。标签确认和外部模型信任另行核对。
 - 退出码 `0` 表示执行成功且 `delivery_status=complete`。核对运行清单、`results.json` 和 `report.md`，并确认报告文件存在。
 - 退出码 `1` 表示执行失败（`status=failed`）。查看 `manifest.json` 的 `steps[*].error` 和 `notes`。
 - 退出码 `2` 表示部分交付、未完整交付或无法确认交付。查看 `delivery_reasons`。即使 `status=success`，也只能报告实际产出的结果。

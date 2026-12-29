@@ -165,9 +165,9 @@ def build_demo_request(dataset: dict[str, Any]) -> AnalysisRequest:
     return AnalysisRequest(
         request_id="demo_multimodal_001",
         goal=(
-            "请分析这组多模态生理信号：EEG 做左右手运动想象分类，并检验 C3/C4 的 Granger 因果连接；"
+            "请分析这组多模态生理信号：EEG 做左右手运动想象分类、深度学习、功能连接与置换检验，并检验 C3/C4 的 Granger 因果连接；"
             "EMG 评估肌肉疲劳（中值频率是否随时间下降）；ECG 做心率变异性分析。"
-            "输出图表、统计检验和可复现报告。"
+            "输出图表、疲劳趋势检验、统计检验和可复现报告。"
         ),
         signals=[
             SignalRecord(signal_id="eeg01", path=files["eeg"], metadata={"dataset_tags": ["demo", "motor_imagery"]}),

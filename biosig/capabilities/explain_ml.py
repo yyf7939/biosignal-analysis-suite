@@ -205,9 +205,9 @@ class Attribution(BaseCapability):
 class ExternalValidation(BaseCapability):
     spec = CapabilitySpec(
         name="ml.external_validate",
-        version="1.0.0",
+        version="1.1.0",
         title="外部/跨数据集验证",
-        description="加载已训练模型，在独立 FeatureSet 上评估性能与校准；要求 model_path。",
+        description="核对分类模型和外部特征声明，在独立 FeatureSet 上计算分类指标与混淆矩阵。",
         stage="ml",
         modalities=("EEG", "EMG", "ECG", "ANY"),
         input_ports={
@@ -226,16 +226,34 @@ class ExternalValidation(BaseCapability):
         if not path:
             raise SkipStep("external validation requires model.metadata.model_path")
         model_file, model_source = _model_file(ctx, model)
+        if features.y is None or np.shape(features.y) != (len(features.X),) or not len(features.X):
+            raise SkipStep("external validation requires one label per sample")
+        if model.task != "classification" or len(model.classes) < 2:
+            raise SkipStep("external validation requires a classifier and its classes")
+        declared_names = model.metadata.get("feature_names")
+        if declared_names is not None and list(declared_names) != features.feature_names:
+            raise SkipStep("external feature names/order do not match the training schema")
+        classes = [str(cls) for cls in model.classes]
+        y = np.asarray(features.y).astype(str)
+        if len(set(classes)) != len(classes) or not set(y).issubset(classes):
+            raise SkipStep("external labels do not match the declared classes")
         try:
             import joblib
 
             estimator = joblib.load(model_file)
         except Exception as exc:
             raise SkipStep(f"cannot load model: {exc}") from exc
-        if features.y is None:
-            raise SkipStep("external validation requires labels")
-        y = np.asarray(features.y)
-        pred = estimator.predict(features.X)
+        trained_names = getattr(estimator, "feature_names_in_", None)
+        if trained_names is not None and list(trained_names) != features.feature_names:
+            raise SkipStep("external feature order disagrees with the fitted estimator")
+        if getattr(estimator, "n_features_in_", features.X.shape[1]) != features.X.shape[1]:
+            raise SkipStep("external feature count disagrees with the fitted estimator")
+        trained_classes = getattr(estimator, "classes_", None)
+        if trained_classes is not None and [str(c) for c in trained_classes] != classes:
+            raise SkipStep("declared classes/order disagree with the fitted classifier")
+        pred = np.asarray(estimator.predict(features.X)).astype(str)
+        if pred.shape != y.shape or not set(pred).issubset(classes):
+            raise SkipStep("classifier predictions contain unknown labels or mismatched rows")
         from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score
 
         metrics = {
@@ -251,10 +269,13 @@ class ExternalValidation(BaseCapability):
             metrics=metrics,
             cv_folds=0,
             predictions=pred,
-            classes=list(model.classes),
-            confusion_matrix=confusion_matrix(y, pred, labels=list(model.classes)),
+            classes=classes,
+            confusion_matrix=confusion_matrix(y, pred, labels=classes),
             metadata={
                 "external": True,
+                "feature_names": list(features.feature_names),
+                "estimator_names_verified": trained_names is not None,
+                "estimator_classes_verified": trained_classes is not None,
                 "train_model": model.model_name,
                 "model_path": str(model_file),
                 "model_source": model_source,
@@ -310,7 +331,7 @@ class CalibrationPlot(BaseCapability):
         ax.set_title("Calibration")
         ax.legend(fontsize=8)
         fig.tight_layout()
-        path = ctx.path("figures", "calibration.png")
+        path = ctx.path("figures", f"calibration{ctx.metadata.get('output_suffix', '')}.png")
         from ..figstyle import save_figure
         paths = save_figure(fig, path.removesuffix(".png"))
         fig_obj = Figure(path=path, caption="概率校准可靠性曲线", kind="calibration", metadata={"svg": paths["svg"]})

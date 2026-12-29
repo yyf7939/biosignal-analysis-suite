@@ -763,8 +763,28 @@ class OptionalEegCliTests(unittest.TestCase):
             )
             self.assertIn("横向轻微错位", quality["caption"])
             self.assertIn("横向轻微错位", differences["caption"])
-            self.assertIn("实际剔除 0 个成分", ica["caption"])
-            self.assertIn("未绘制剔除斜线", ica["caption"])
+            # FastICA can hit its iteration limit on a different BLAS build.
+            # Select the expected figure from the recorded fit, never its caption.
+            fits = {
+                step["outputs"]["signal"]["signal_id"]: step["metrics"]
+                for step in manifest["steps"]
+                if step["capability"] == "artifact.ica" and step["step_id"] in ica["source_steps"]
+            }
+            self.assertEqual(len(fits), 2)
+            self.assertCountEqual(fits.keys(), ica["signal_ids"])
+            fallback = []
+            for sid in ica["signal_ids"]:
+                self.assertEqual(fits[sid]["removed_components"], 0)
+                if not fits[sid]["converged"]:
+                    self.assertEqual(fits[sid]["fallback"], "passthrough")
+                    fallback.append(sid)
+            if fallback:
+                self.assertIn("ICA 步骤输入与输出波形", ica["caption"])
+                self.assertIn("、".join(fallback) + " 的 FastICA 未收敛，未剔除成分，输入与输出重合", ica["caption"])
+                self.assertNotIn("超额峰度", ica["caption"])
+            else:
+                self.assertIn("实际剔除 0 个成分", ica["caption"])
+                self.assertIn("未绘制剔除斜线", ica["caption"])
 
     def test_cli_missing_dpss_and_max_t_are_both_under_delivered(self):
         with workspace_temp_dir("opt-dpss-missing-") as folder:

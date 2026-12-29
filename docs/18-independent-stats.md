@@ -1,6 +1,6 @@
 # 独立统计与 BioSignal 集成
 
-当前为本地源码开发版，尚未执行安装、数值对照、真实数据验收或回归。主程序与独立包共用统计引擎和确认标识，信号分析本身不会启动独立统计。
+独立统计可以直接读取表格，也可以读取已完成运行的特征。通过 `bsstats` 或 `biosig stats` 调用同一统计引擎，单独预览研究设计和样本配对，再确认执行。
 
 ## 选择入口
 
@@ -11,7 +11,7 @@
 | 跨来源匹配、相关、检验和建模 | `biosig stats preview --request request.json` | 人工核对匹配基数、独立被试数、方向及方法 |
 | 原始 EEG、EMG、ECG、fNIRS 的专项 | `biosig plan --request signals.json` | 见[信号专项入口](19-method-routes.md) |
 
-从主工程根目录按需安装 `python -m pip install ./packages/bsstats`。安装主程序时不会自动安装统计包。需要全部可选后端时改用 `python -m pip install "./packages/bsstats[all]"`。缺少扩展时按目录给出的依赖准备，禁止以其他估计方法替代。独立包的安装、Python 调用、单表与多历史加 Excel 的 JSON 示例见[使用指南](../packages/bsstats/README.md)，逐方法用法见[统计方法表](../packages/bsstats/METHODS.md)。
+从主工程根目录按需安装 `python -m pip install ./packages/bsstats`。安装主程序时不会自动安装统计包。需要全部可选后端时改用 `python -m pip install "./packages/bsstats[all]"`。缺少扩展时按目录给出的依赖准备，禁止以其他估计方法替代。安装与操作流程见[使用指南](../packages/bsstats/README.md)，逐方法用法见[统计方法表](../packages/bsstats/METHODS.md)。
 
 ## 已完成运行和当前特征
 

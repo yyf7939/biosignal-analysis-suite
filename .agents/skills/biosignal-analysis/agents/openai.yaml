@@ -1,0 +1,4 @@
+interface:
+  display_name: "BioSignal 生理信号分析"
+  short_description: "预览脑电、肌电、心电与近红外分析计划，核对质控、特征和统计结果"
+  default_prompt: "使用 $biosignal-analysis 核对本地生理信号，先展示分析计划并等待我确认。"

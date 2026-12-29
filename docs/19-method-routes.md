@@ -1,6 +1,6 @@
 # 显式信号方法与提示词
 
-使用 `biosig catalog --routes` 可按实际注册能力列出输入输出、适用模态、参数约束、入口、限制和固定导出说明。目录区分分析入口、依赖及内部汇集、展示步骤。通用统计见 `biosig stats catalog`。源码接通情况和运行验收状态分别记录，当前所有新增路径均待测试。
+使用 `biosig catalog --routes` 可按实际注册能力列出输入输出、适用模态、参数约束、入口、限制和固定导出说明。目录区分分析入口、依赖及内部汇集、展示步骤。通用统计见 `biosig stats catalog`。实际交付情况以运行目录中的 `manifest.json` 为准。
 
 ## 选择与确认
 
@@ -37,11 +37,11 @@
 
 | 分组 | 入口和约束 |
 |---|---|
-| [脑电与时频](../biosig/method_routes/eeg/METHODS.md) | STFT、CWT、坏道插值、REST、CSD、ASR 和启发式 ICLabel。选择 ASR 或 ICLabel 时跳过常规 ICA 与回归去伪迹 |
+| [脑电与时频](10-eeg-methods.md#专项选择) | STFT、CWT、坏道插值、REST、CSD、ASR 和启发式 ICLabel。选择 ASR 或 ICLabel 时跳过常规 ICA 与回归去伪迹 |
 | [网络与因果](../biosig/stats_bridge/routes/METHODS.md) | 有向连接、虚部相干、图指标、簇置换、连接显著性、转移熵和探索性因果发现。部分方法是简化估计，不能据此判定因果 |
 | [学习与融合](../biosig/method_routes/learning/METHODS.md) | FBCSP、黎曼、增强、域适应、自监督表征、特征或决策融合、外部验证 |
-| [肌电与心电](../biosig/method_routes/peripheral/METHODS.md) | MVC、HD-EMG、非线性 HRV、AAMI。AAMI 仅核对已配对的逐搏分类 |
+| [肌电](11-emg-methods.md#专项选择)与[心电](13-ecg-methods.md#专项选择) | MVC、HD-EMG、非线性 HRV、AAMI。AAMI 仅核对已配对的逐搏分类 |
 | [公共方法](../biosig/method_routes/common/METHODS.md) | 去趋势、带阻、单位换算、重采样、探索性 LDA、合规检查。单位换算与重采样各自仅支持单独调用 |
-| [光学与联合分析](../biosig/method_routes/optical/METHODS.md) | 复用原有 23 项 `metadata.fnirs_advanced` 入口，联合分析按时钟和配对信息核对 |
+| [光学与联合分析](12-fnirs-methods.md#专项选择) | 在 `metadata.fnirs_advanced` 中选择专项，联合分析按时钟和配对信息核对 |
 
 既有 `metadata.eeg_optional` 仍接受 itpc、dfa、multitaper 和 max_t。ITPC 需提供频率列表，DFA 需提供频段与尺度，max-T 需明确配对对比，不能从文件标签猜测。训练、外部模型及专用输入适配器等存在固定导出限制。最终可导出范围以成功历史的实际依赖和导出预览为准。

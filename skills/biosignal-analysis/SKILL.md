@@ -20,7 +20,7 @@ results: read them from `results.json`, `manifest.json`, or the generated report
 
 - 仅在用户明确要求固化或独立打包算法时，按[导出指南](../../docs/17-fixed-export.md)使用 `biosig export`。只从同一次成功且完整交付的历史运行选择。先 inspect 查实际结果，preview 核对所选结果、必要依赖和受阻原因。用户要求生成时再以相同选项 build 到新目录。默认交付核心数值及源码和依赖锁，离线 wheel、图表和报告按需附带。不得借导出触发分析、训练或覆盖旧记录。
 
-- CW-fNIRS 支持 SNIRF、CSV/TSV 和 NPZ。先核对信号层级、单位、源探、波长、时间轴和历史。参考 [输入说明](../../docs/11-fnirs-input.md) 和 [方法](../../docs/12-fnirs-methods.md)。缺光程时保留 ΔOD，禁止推测 DPF。仅将用户明确点名的[进阶分析](../../docs/13-fnirs-advanced.md)写入请求顶层 `metadata.fnirs_advanced`。按记录核对事件、通道、参考、分组和时钟。GLM 和比较默认不检验，明确要求推断才开启对应的 `inference`。不能仅凭文件名、标签、可用的短通道或历史方法触发分析。
+- CW-fNIRS 支持 SNIRF、CSV/TSV 和 NPZ。先核对信号层级、单位、源探、波长、时间轴和历史。参考 [输入说明](../../docs/12-fnirs-methods.md#输入格式) 和 [方法](../../docs/12-fnirs-methods.md)。缺光程时保留 ΔOD，禁止推测 DPF。仅将用户明确点名的[进阶分析](../../docs/12-fnirs-methods.md#专项选择)写入请求顶层 `metadata.fnirs_advanced`。按记录核对事件、通道、参考、分组和时钟。GLM 和比较默认不检验，明确要求推断才开启对应的 `inference`。不能仅凭文件名、标签、可用的短通道或历史方法触发分析。
 
 - The user provides EEG/EMG/ECG files (`.npz`, `.npy`, `.csv`; EDF/BDF via an
   adapter) and asks for analysis, QC, features, classification, connectivity,

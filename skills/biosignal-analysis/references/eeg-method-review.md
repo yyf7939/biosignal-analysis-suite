@@ -2,7 +2,7 @@
 
 用于计划审查、方法措辞和报告边界，不替代 `SKILL.md`、`method-matrix.md`、planner 规则或实现合同。参数按 2026-12-17 的仓库实现核对；实现变化后应重新核对。
 
-**边界**：ITPC、DFA、DPSS 多窗和 max-T 仅通过 [EEG 选用方法](eeg-optional.md) 中的配置启用。`stats.cluster_permutation` 有独立代码但不在默认模板中；使用前应按下文第 8 节审查。
+新请求可识别明确点名的 ITPC、DFA、DPSS 多窗和 max-T，必填参数见 [EEG 选用方法](eeg-optional.md)。`stats.cluster_permutation` 有独立代码但不在默认模板中；使用前应按下文第 8 节审查。
 
 ## 快速路由
 

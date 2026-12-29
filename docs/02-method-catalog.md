@@ -1,7 +1,6 @@
 # 方法目录与选择矩阵
 
-本文回答两个问题：**为什么选这个方法**，以及**默认参数和假设是什么**。  
-实现入口：`biosig/intents.py`（意图）、`biosig/planner.py`（模板）、`biosig/capabilities/`（算法）。
+查阅模态识别、模板选择和方法约束。对应实现见[意图识别](../biosig/intents.py)、[计划生成](../biosig/planner.py)和[算法实现](../biosig/capabilities/)。
 
 ---
 
@@ -42,7 +41,7 @@ softmax 温度 3.0。用户 hint 加 0.18。
 
 ## 2. 意图 → 模板矩阵
 
-新请求默认执行[对应模态的基础清单](../skills/biosignal-analysis/references/method-matrix.md)。用户点名的专项在基础分析上追加。明确要求“只做”时保留必要质控与专项依赖。首次运行或增删方法需先确认。下面的表用于查找可选模板，模板内部的参数默认值不代表自动启用该模板。
+新请求默认执行[对应模态的基础清单](#3-模态默认参数)。用户点名的专项在基础分析上追加。明确要求“只做”时保留必要质控与专项依赖。首次运行或增删方法需先确认。下面的表用于查找可选模板，模板内部的参数默认值不代表自动启用该模板。
 
 | 意图 | 模板 | 预处理 | 分段 | 核心方法 | 统计/输出 |
 |---|---|---|---|---|---|
@@ -50,17 +49,17 @@ softmax 温度 3.0。用户 hint 加 0.18。
 | `emg.basic` | `emg_basic` | 带通与陷波 | 连续 | 包络、RMS、MAV、iEMG、MDF、MNF | 波形与功率谱 |
 | `ecg.basic` | `ecg_basic` | 带通与陷波 | 逐搏 | R 峰、RR、心率、时域和频域 HRV | 波形与 HRV |
 | `eeg.resting_power` | `eeg_resting_power` | 0.5–45 Hz、陷波、平均参考、ICA | 无（连续） | Welch PSD、频段功率、地形图 | PSD/地形图 |
-| `eeg.motor_imagery` | `eeg_motor_imagery` | 同上 | 事件锁时 −0.5–1.5 s | 时域及频域特征，按需建模 | 依明确要求选择分类、降维、置换检验等 |
-| `eeg.connectivity` | `eeg_connectivity` | 同上 | 固定 2 s | wPLI（8–13 Hz） | 连接矩阵/图 |
+| `eeg.motor_imagery` | `eeg_motor_imagery` | 同上 | 按事件和请求分段 | 时域及频域特征，按需建模 | 依明确要求选择分类、降维、置换检验等 |
+| `eeg.connectivity` | `eeg_connectivity` | 同上 | 固定 2 s | wPLI，频带取决于上游滤波 | 连接矩阵/图 |
 | `eeg.causal` | `eeg_causal` | 同上 | 固定 2 s | Granger（C3/C4，5 阶） | 因果矩阵/图 |
-| `eeg.erp` | `eeg_erp` | 同上 | 事件锁时 −0.5–1.5 s | 标签平均、差异波、窗口均值 | ERP 图，置换检验需明确要求 |
+| `eeg.erp` | `eeg_erp` | 同上 | 按事件和请求分段 | 标签平均、差异波、窗口均值 | ERP 图，置换检验需明确要求 |
 | `eeg.time_frequency` | `eeg_time_frequency` | 同上 | 事件锁时 | Morlet ERSP、基线 dB | 时频图 |
 | `eeg.qc` / `generic` | `eeg_qc` / `generic_explore` | 同上 | 无 | 波形、Welch PSD | 质量/PSD |
 | `emg.fatigue` | `emg_fatigue` | 20–450 Hz、陷波 | 1 s 窗、50% 重叠 | RMS、中值频率、均值频率、斜率 | 疲劳图，趋势检验需明确要求 |
-| `emg.activation` | `emg_activation` | 20–450 Hz、陷波 | 无 | Hilbert 包络 | 包络图 |
+| `emg.activation` | `emg_activation` | 20–450 Hz、陷波 | 无 | Hilbert 包络与首次持续越阈检测 | 包络图、逐通道起点 |
 | `emg.gesture` | `emg_gesture` | 20–450 Hz、陷波 | 事件锁时 | 频段功率+时域特征、SVM CV | 混淆矩阵 |
-| `ecg.hrv` | `ecg_hrv` | 0.5–40 Hz、陷波 | 无 | R 峰、RR 校正、时域/频域 HRV | 描述统计、RR/PSD 图 |
-| `ecg.arrhythmia` | `ecg_arrhythmia` | 0.5–40 Hz、陷波 | 逐搏 | HRV + 形态特征、RF CV | 混淆矩阵 |
+| `ecg.hrv` | `ecg_hrv` | 0.5–40 Hz、陷波 | 无 | R 峰、RR 校正、时域/频域 HRV | RR 与频谱图，描述统计按需启用 |
+| `ecg.arrhythmia` | `ecg_arrhythmia` | 0.5–40 Hz、陷波 | 逐搏 | 节律与形态分支分别提取，优先使用节律特征 | 标签与样本满足条件时评估模型 |
 | `ecg.morphology` | `ecg_morphology` | 0.5–40 Hz、陷波 | 逐搏 | R 幅值、QRS 宽度、ST 代理、T 波 | 波形/特征 |
 | `generic.explore` | `generic_explore` | 模态默认 | 依模态 | 见基础清单 | 波形、质控与基础指标 |
 
@@ -68,40 +67,23 @@ softmax 温度 3.0。用户 hint 加 0.18。
 
 ## 3. 模态默认参数
 
+电信号先做通道质量检查，按模态设置带通，按采样率和工频信息决定是否陷波。各频带、时窗与处理条件以下列指南和实际计划为准。光学信号按测量层级独立处理。
+
 ### 3.1 EEG
 
-| 项 | 默认 | 理由 |
-|---|---|---|
-| 带通 | 0.5–45 Hz（按 Nyquist 截断） | 保留 delta–gamma 主频段，抑制漂移/高频 |
-| 陷波 | 50 Hz，Q=30 | 中国工频；可按规则改为 60 |
-| 参考 | 平均参考 | 减少参考电极公共成分；需与实验设计一致 |
-| ICA | 通道数 ≥6；成分数 ≤ 有效秩；峰度阈值 5；最多剔除 2 个 | 眼电/肌电通常高峭度；限制剔除数防止过度清理 |
-| 分段 | 事件 −0.5–1.5 s；基线 −0.2–0 s；拒绝 150 µV | 运动想象/ERP 常用窗口 |
-| 频段 | delta 0.5–4，theta 4–8，alpha 8–13，beta 13–30，gamma 30–45 | 标准临床/认知频段 |
-| 连接 | wPLI，8–13 Hz，2 s 窗 | 对容积传导/相位滞后更稳健 |
-| 因果 | Granger，C3/C4，maxlag=5 | 250 Hz 下 20 ms 历史 |
+[脑电基础分析](10-eeg-methods.md#基础分析)说明参考、ICA 与频谱，[专项选择](10-eeg-methods.md#专项选择)列出事件、空间处理、时频和连接方法。
 
 ### 3.2 EMG
 
-| 项 | 默认 | 理由 |
-|---|---|---|
-| 带通 | 20–450 Hz（按 Nyquist 截断） | 保留肌电主能量，抑制运动伪迹/漂移 |
-| 陷波 | 50 Hz | 工频 |
-| 疲劳窗 | 1 s，50% 重叠 | 常用 RMS/中值频率窗 |
-| 特征 | RMS、中值频率、均值频率 | 疲劳时中值频率下降、RMS 上升 |
-| 趋势 | 线性斜率 + 置换检验 | 比“首末差值”稳健 |
+[肌电基础分析](11-emg-methods.md#基础分析)列出幅度、包络和频率指标，[专项选择](11-emg-methods.md#专项选择)说明激活阈值、疲劳窗口和归一化要求。
 
 ### 3.3 ECG
 
-| 项 | 默认 | 理由 |
-|---|---|---|
-| 带通 | 0.5–40 Hz | 保留 QRS/T 形态，抑制漂移/高频 |
-| 陷波 | 50 Hz | 工频 |
-| R 峰 | 5–15 Hz 带通 + `find_peaks`，距离 0.28 s | QRS 主能量 |
-| RR 校正 | 剔除 <0.3× 或 >2× 中位 RR | 异位搏动会夸大 RMSSD/pNN50 |
-| HRV 频段 | LF 0.04–0.15，HF 0.15–0.4 | 标准短时 HRV |
-| 插值 | 4 Hz | 均匀 RR 序列，满足 Welch |
-| 形态 | R 幅值、QRS 宽度、ST 代理、T 波、相邻 RR | 研究用形态代理 |
+[心电基础分析](13-ecg-methods.md#基础分析)说明 R 峰、RR 校正和频域 HRV，[专项选择](13-ecg-methods.md#专项选择)说明形态分析与逐搏配对。
+
+### 3.4 fNIRS
+
+[近红外基础分析](12-fnirs-methods.md#基础分析)说明光学层级和换算条件，[专项选择](12-fnirs-methods.md#专项选择)列出去噪、任务、空间、网络及跨记录方法。
 
 ---
 

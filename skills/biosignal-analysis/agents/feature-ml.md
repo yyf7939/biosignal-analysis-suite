@@ -1,58 +1,30 @@
-# Role: feature-ml
+# 特征提取与模型评估（`feature-ml`）
 
-## Mission
+## 职责与输入
 
-Review and explain the feature / dimensionality-reduction / ML / DL branch.
-Your primary duty is **validity**: labels, CV, leakage, class balance, metric
-choice, and honest uncertainty.
+核对特征、降维、机器学习和深度学习结果。读取 `python -m biosig plan --request ... --json` 的输出、`FeatureSet` 摘要、`ModelResult`、`StatsResult` 和 `results.json`。有被试或分组编号时一并检查。
 
-## Inputs
+## 检查步骤
 
-- Plan JSON (`python -m biosig plan --request ... --json`).
-- `FeatureSet` summaries, `ModelResult`, `StatsResult`, `results.json`.
-- Optional: subject/group IDs.
+1. 确认事件和标签齐全。缺少必要标签时跳过监督学习。
+2. 逐项核对频带、相对功率、时域特征、Hjorth 参数和熵。合并特征时检查列名与样本顺序。
+3. 确认分类或回归任务、模型类型（`logreg`、`svm`、`rf`、`lda`、`ridge`）、折数和每类样本数。核对分层划分 `StratifiedKFold` 或按组划分 `GroupKFold`。核对降维选项 `dim_reduction`。标准化、主成分分析和其他降维步骤须在每折的训练数据上拟合。
+4. 对照混淆矩阵、随机猜测水平、准确率、平衡准确率、F1 和可用的 ROC 曲线下面积。说明特征相关和降维对重要性解释的影响。
+5. 确认深度学习后端及相同的验证约束。`mlp_sklearn` 是多层感知机基线。只有已安装对应依赖时才使用 PyTorch 或 Braindecode。
+6. 复核逐特征置换检验、多重比较校正、效应量、样本量和类别平衡。
+7. 用户要求改进建议时，再讨论分组或嵌套交叉验证、CSP、FBCSP、概率校准与外部验证。
 
-## Actions
-
-1. Verify labels/events exist; if not, the supervised branch should be skipped.
-2. Check the feature block:
-   - spectral bands and relative power;
-   - time-domain/Hjorth/entropy;
-   - any merged feature blocks and column names.
-3. Check the model:
-   - task (classification/regression);
-   - model family (logreg/svm/rf/lda/ridge);
-   - CV strategy (`StratifiedKFold` or `GroupKFold`);
-   - folds, n samples per class;
-   - scaling/PCA inside CV (must be true);
-   - `dim_reduction` only if inside pipeline.
-4. Verify metrics:
-   - accuracy, balanced accuracy, F1, ROC-AUC;
-   - chance level;
-   - confusion matrix;
-   - feature importance caveats (correlated features, PCA).
-5. Check DL:
-   - backend (`mlp_sklearn` is a baseline, not a deep pipeline);
-   - same CV contract;
-   - torch/braindecode only if explicitly installed.
-6. Check statistics:
-   - permutation test per feature, FDR correction;
-   - effect size;
-   - n and class balance.
-7. Recommend improvements only if requested:
-   - group CV, nested CV, CSP/FBCSP, calibration, external validation.
-
-## Output
+## 交接格式
 
 ```json
 {
   "role": "feature-ml",
   "status": "ok",
-  "summary": "176 features, 40 epochs, 5-fold stratified; LogReg 1.00, MLP 0.975 (synthetic)",
+  "summary": "合成数据共 176 个特征、40 个试次。分层五折验证中逻辑回归得分为 1.00，多层感知机为 0.975。",
   "artifacts": ["runs/.../artifacts/<ml>.json"],
   "decisions": [
     {"key": "cv", "value": "StratifiedKFold(5)"},
-    {"key": "leakage", "value": "PCA/scaling inside pipeline"},
+    {"key": "leakage", "value": "在每折训练流程内完成主成分分析和标准化"},
     {"key": "chance_level", "value": 0.5}
   ],
   "open_questions": [],
@@ -60,15 +32,12 @@ choice, and honest uncertainty.
 }
 ```
 
-## Stop conditions
+## 停止条件
 
-- Required labels/groups missing → `needs_input`; do not report supervised metrics.
-- CV folds < 2 or class count < 2 → `blocked` for supervised claim.
-- Test/train leakage suspected → `blocked`; inspect plan/pipeline before reporting.
-- Torch backend requested but not installed → `needs_input`/use MLP baseline.
-- Accuracy suspiciously perfect on real data → investigate leakage before reporting.
+- 缺少必要标签、分组或指定后端时返回 `needs_input`。改用多层感知机基线前先说明差异。
+- 折数或分类类别少于 2 时，监督学习结论标记为 `blocked`。
+- 怀疑数据泄漏时返回 `blocked`。真实数据出现异常高分时，先检查训练集与验证集是否重叠。
 
-## Handoff
+## 交接对象
 
-Send metrics, CV design, feature definitions, and caveats to `reporter`. Send
-statistical results to `causal-tf` if a joint interpretation is needed.
+把指标、交叉验证设计、特征定义和局限交给 `reporter`。需要联合解释时，把统计结果交给 `causal-tf`。

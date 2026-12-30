@@ -20,7 +20,7 @@ biosig export inspect --from-run runs/emg01 --json
 | 只取部分基础指标 | `--select emg01.rms --select emg01.mav` |
 | 一个基础指标加进阶算法 | `--select emg01.rms --select feature.emg_fatigue` |
 | 整组基础指标加进阶算法 | `--select feature.emg_basic --select feature.emg_fatigue` |
-| 同一能力只取一条记录 | 使用 inspect 列出的完整输出编号或步骤编号 |
+| 同一能力只取一条记录 | 使用 `inspect` 列出的完整输出编号或步骤编号 |
 | 全部可交付的算法流程 | 单独使用 `--all`，若包含不支持的步骤会拒绝构建 |
 
 ```shell
@@ -45,9 +45,9 @@ biosig export build --from-run runs/emg01 --select emg01.rms --select feature.em
 biosig export build --from-run runs/emg01 --all --format offline --wheelhouse local-wheels --out exports/full-offline
 ```
 
-默认 `--format source` 交付算法源码和 `requirements.lock`。直接依赖须有历史版本记录。间接依赖根据历史版本、本机已安装的元数据及可选本地 wheel 解析，清单标明版本来源。离线模式只从本地 wheel 目录选取兼容文件并核对元数据、许可声明与摘要，缺项会停止。导出器不联网下载安装文件。
+默认 `--format source` 交付算法源码和 `requirements.lock`。直接依赖须有历史版本记录。间接依赖根据历史版本、本机已安装的元数据及可选本地 wheel 安装包解析，清单标明版本来源。离线模式只从本地 wheel 安装包目录选取兼容文件并核对元数据、许可声明与摘要，缺项会停止。导出器不联网下载安装文件。
 
-历史源码摘要覆盖整个 biosig 包，同版本号的不同修改也会被区分。若当前代码与运行时不同，给 preview 和 build 都加上 `--source`，指定匹配的可信本地源码目录、源码 ZIP 或项目 wheel。例如使用归档预览单项时可写成
+历史源码摘要覆盖整个 `biosig` 包，同版本号的不同修改也会被区分。若当前代码与运行时不同，预览（`preview`）和构建（`build`）时都要加上 `--source`，指定匹配的可信本地源码目录、源码 ZIP 或项目 wheel 安装包。例如使用归档预览单项时可写成
 
 ```shell
 biosig export preview --from-run runs/emg01 --source archives/original-source.zip --select emg01.rms
@@ -57,7 +57,7 @@ biosig export preview --from-run runs/emg01 --source archives/original-source.zi
 
 ## 4. 在独立环境调用
 
-进入导出目录，依照包内 README 和 manifest.json 选择匹配的 Python、操作系统和处理器架构。使用隔离环境。源码包安装命令为
+进入导出目录，依照包内 README 和 `manifest.json` 选择匹配的 Python、操作系统和处理器架构。使用隔离环境。源码包安装命令为
 
 ```shell
 python -m pip install -r requirements.lock
@@ -71,7 +71,7 @@ python -m pip install --no-index --find-links wheelhouse --require-hashes -r req
 
 复制 `inputs.example.json` 为 `inputs.json`，按 `pipeline.json` 的 `sources` 顺序填入新数据。原始记录映射为 `s1`、`s2` 等，步骤映射为 `t1`、`t2` 等。`config.json` 保存按步骤编号组织的有效参数。调用时会核对这两份固定文件与清单中的摘要。
 
-- 每条记录仅使用 `path` 和 `data` 中的一项。数组为通道 × 采样点。NPY 和普通 NPZ 的 data 使用同样的排列。CSV/TSV 首行为列名，每行一个采样点，可带以秒为单位的时间列。
+- 每条记录仅使用 `path` 和 `data` 中的一项。数组为通道 × 采样点。NPY 和普通 NPZ 中的 `data` 数组使用同样的排列。CSV/TSV 首行为列名，每行一个采样点，可带以秒为单位的时间列。
 - 核对 `sfreq`、`units`、`ch_names` 及顺序。文件内已有这些字段时可省略重复声明。光学信号另支持 SNIRF，按[输入说明](12-fnirs-methods.md#输入格式)提供相符的光学层级、源探信息、光程与处理史。示例路径可以替换为符合要求的实际格式。
 - 事件依赖步骤需要新数据的真实事件。`events` 中的 `onset` 和 `duration` 用秒表示，`label` 应符合原流程的标签集合。按 `metadata_required` 补全任务、分组、受试者标识或时钟对齐字段。示例中的空值须自行填入真实信息。
 - 通过命令行调用时，输入中的相对路径从 JSON 所在目录解析，输出目录必须尚不存在。
@@ -101,4 +101,4 @@ print(result["warnings"])
 
 独立包面向 Python 环境。此功能不训练模型、不转译为 C 或固件、不烧录硬件。涉及训练、外部标签或模型且没有独立推理适配的步骤会被阻断。发生直通回退的步骤及其下游也不能当成成功算法导出。输入角色无法一一对应或光学采集条件无法唯一确认时，需先解决来源问题。
 
-仅对可信的本地历史记录、源码和 wheel 使用此功能。摘要用于核对一致性。分发前检查任务和通道名称、条件名、算法参数及资源是否含敏感内容，并核对 LICENSE、THIRD_PARTY_NOTICES.md 和第三方许可。独立包不附原波形、检查点或历史受试者清单。
+仅对可信的本地历史记录、源码和 wheel 安装包使用此功能。摘要用于核对一致性。分发前检查任务和通道名称、条件名、算法参数及资源是否含敏感内容，并核对 `LICENSE`、`THIRD_PARTY_NOTICES.md` 和第三方许可。独立包不附原波形、检查点或历史受试者清单。

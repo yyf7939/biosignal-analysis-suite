@@ -114,7 +114,7 @@ python -m biosig run --request <request.json> --out runs/<name> --confirm-plan <
 
 - 报告方法、频带、试次或窗口、滞后和矩阵方向。
 - 说明平稳性、线性和容积传导等假设或影响。
-- Granger 因果描述预测关系，无法单凭该结果确认物理因果。
+- 格兰杰因果描述预测关系，无法单凭该结果确认物理因果。
 
 ### HRV 分析
 

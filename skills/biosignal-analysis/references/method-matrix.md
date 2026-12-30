@@ -35,11 +35,11 @@
 | `eeg.basic` | 时域幅值、功率谱、五频段功率与适用的地形图 | 见第 1 节 | 已核对单位与电极位置 | **默认** |
 | `emg.basic` | 包络、全段幅值与频率指标 | 见第 1 节 | 信号单位和采样率可用 | **默认** |
 | `ecg.basic` | 心率、RR、时域和频域 HRV | 见第 1 节 | 有足够可用心搏 | **默认** |
-| `eeg.resting_power` | Welch PSD + 频带功率 + 地形图 | 0.5–45 Hz；5 个频段（含 alpha `[8, 13)` Hz） | 窗内平稳 | **默认** |
+| `eeg.resting_power` | Welch PSD + 频带功率 + 地形图 | 0.5–45 Hz；5 个频段（含 α `[8, 13)` Hz） | 窗内平稳 | **默认** |
 | `eeg.motor_imagery` | 分段与特征提取，分类、置换检验和深度学习依明确目标选择 | 按事件时长与 `metadata.epoch` 确定 | 已有事件和标签，切分协议可行 | **显式选用** |
 | `eeg.erp` | 事件锁时平均 + 差异波 | 按事件时长与 `metadata.epoch` 确定，基线 −0.2–0 s | 存在锁时诱发响应 | **显式选用** |
 | `eeg.connectivity` | wPLI 等连接指标 | 2 s 时间窗 | 已核查参考方式和共同伪迹 | **显式选用** |
-| `eeg.causal` | Granger VAR F 检验 | C3/C4，`maxlag=5` | 线性、平稳假设，仅解释预测关系 | **显式选用** |
+| `eeg.causal` | 格兰杰 VAR F 检验 | C3/C4，`maxlag=5` | 线性、平稳假设，仅解释预测关系 | **显式选用** |
 | `eeg.time_frequency` | Morlet ERSP | 4–30 Hz，基线 dB 归一化 | 基线期有效 | **显式选用** |
 | `emg.fatigue` | 滑窗 RMS、中值频率、线性斜率 | 1 s 窗，50% 重叠 | 持续收缩阶段 | **显式选用** |
 | `emg.activation` | 激活起点检测 | 核对基线及阈值 | 爆发式激活模式 | **显式选用** |
@@ -110,7 +110,7 @@
 |---|---|---|---|---|
 | `multitaper` | 等权重 DPSS 多锥度 PSD，**按需替换静态 Welch** | 可选 `nw`、`k`、`nperseg` | `spectral` | 沿用同一 QC/报告端口；配对频谱共享坐标轴 |
 | `itpc` | Morlet ITPC + ERP + 无基线功率 | `freqs_hz` | 打包报告 | 需事件标签；单条件仅作描述性统计；多条件需平衡样本；**不输出 p 值** |
-| `dfa` | 带通滤波 → Hilbert 包络 → DFA1 | `band_hz`、`scales_s` | 打包报告 | 按通道输出标度指数 $\alpha$ 与 $R^2$；**不输出 p 值** |
+| `dfa` | 带通滤波 → 希尔伯特包络 → DFA1 | `band_hz`、`scales_s` | 打包报告 | 按通道输出标度指数 $\α$ 与 $R^2$；**不输出 p 值** |
 | `max_t` | 配对符号翻转 max-T 检验 | `contrast`、`bands`、`n_permutations` | `stats` | 输出实际 $t$ 值、原始 $p$、校正后 $p$、效应量与配对明细 |
 
 ---
@@ -123,7 +123,7 @@
 - **源空间与空间预处理（显式/按需）**：`source.locate`（模板头模型源成像）、`preprocess.bad_channels`、`preprocess.rest`、`preprocess.csd`。
 - **伪迹、非周期频谱与微状态（显式/按需）**：`artifact.asr`、`artifact.iclabel`（ICLabel 风格分类）、`feature.fooof`、`feature.microstates`。
 - **网络与因果发现（显式/按需）**：`feature.directed_connectivity`（PSI/PDC/DTF）、`feature.graph_metrics`、`causal.discovery`（PCMCI/DYNOTEARS-lite 参考实现）。
-- **空间解码与深度学习（显式/按需）**：`ml.spatial_eval`（CSP、FBCSP 和黎曼方法）、`dl.cnn`（纯 numpy 1D CNN）、`dl.augment`、`dl.domain_adapt`、`dl.self_supervised`。
+- **空间解码与深度学习（显式/按需）**：`ml.spatial_eval`（CSP、FBCSP 和黎曼方法）、`dl.cnn`（纯 NumPy 1D CNN）、`dl.augment`、`dl.domain_adapt`、`dl.self_supervised`。
 - **EMG / ECG 扩展（按需/研究用途）**：`feature.emg_onset`、`feature.emg_mvc`、`feature.hd_emg`、`feature.ecg_delineation`、`ecg.aami_eval`（**注意：当前仅提供评价接口，发布基线不包含 AAMI 标准数据库基准评测结果**）。
 - **多模态融合、解释与合规（按需/默认报告导出）**：`fusion.multimodal`、`feature.erp_components`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance`（随 `report.export` 自动生成 COBIDAS/TRIPOD 合规清单）。
 - **临床应用脚手架（实验性）**：`sleep.stage`（规则基线睡眠分期）、`seizure.detect`（发作候选检测）。
@@ -137,8 +137,8 @@
 | 运动想象分类（MI） | 逻辑回归 + CV 内置 PCA | 小样本线性稳健基线 |
 | 手势识别 | SVM-RBF | 中等样本量非线性分类 |
 | 心律失常分类 | 随机森林 | 混合节律与形态学特征（仅研究用途） |
-| 回归 | Ridge | 稳定线性基线 |
-| 深度学习基线（DL） | sklearn MLP（64×32） | 无需 GPU；可通过 `deep` 可选依赖替换为 `torch` / `braindecode` |
+| 回归 | 岭回归 | 稳定线性基线 |
+| 深度学习基线（DL） | scikit-learn MLP（64×32） | 无需 GPU；可通过 `deep` 可选依赖替换为 `torch` / `braindecode` |
 
 ---
 
@@ -159,7 +159,7 @@
 - 禁止在没有标签或事件标注的情况下运行有监督学习。
 - 禁止在交叉验证划分之前，在全量带标签数据上拟合 PCA、LDA 或特征选择。
 - 禁止在仅有 2 个通道时把 ICA 当作可靠伪迹分离手段。
-- 禁止将 Granger 因果或 PCMCI/DYNOTEARS-lite 输出直接解释为真实物理/生理因果机制。
+- 禁止将格兰杰因果或 PCMCI/DYNOTEARS-lite 输出直接解释为真实物理/生理因果机制。
 - 禁止将训练集准确率当作模型泛化性能报告。
 - 禁止基于本工具的 ECG/EEG 输出进行临床诊断或替代执业医师判读。
 - 禁止隐瞒被跳过或失败的流水线步骤。

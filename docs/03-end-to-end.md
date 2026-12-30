@@ -136,7 +136,7 @@ python -c "import json; d=json.load(open('runs/demo/results.json',encoding='utf-
 
 按 `results.json` 和报告核验实际指标。合成数据只能验证计算和交付链路，不能代表真实数据上的模型表现。
 
-### 3.6 真实附件（EMG/dynamometry Excel）
+### 3.6 真实附件（肌电与测力 Excel）
 
 本附件实际是 30 个 `ID n.xlsx` + `Demographics.xlsx`，由 M0 的 `.xlsx` 读取器接入：
 
@@ -201,7 +201,7 @@ python -m biosig rules propose `
 python -m biosig rules validate --id prop_3b524d5e99f3
 ```
 
-预期 `status: validated`；若 effect 是 `replace_pipeline` 或删除 `qc.signal_quality`，会报错并拒绝。
+预期 `status: validated`；若规则动作是 `replace_pipeline` 或删除 `qc.signal_quality`，会报错并拒绝。
 
 ### 5.3 评估
 
@@ -229,7 +229,7 @@ python -m biosig rules approve --id prop_3b524d5e99f3 --approver reviewer-a
 python -m biosig rules activate --id prop_3b524d5e99f3 --approver reviewer-a --stage shadow
 ```
 
-shadow 阶段：规则被评估，但 `RuleEngine` 只写 `shadow_trace`，计划不变。
+影子模式阶段：规则被评估，但 `RuleEngine` 只写 `shadow_trace`，计划不变。
 
 ### 5.5 灰度 + 全量
 
@@ -266,7 +266,7 @@ python -m biosig rules rollback --to 2026.12.14.1 --approver reviewer-a --note "
 - `artifact.ica` 抛 `SkipStep`；
 - 编排器检测到该步骤是单 `signal→signal`，把输入信号透传为输出；
 - `StepRecord.status="skipped"`，`error` 记录原因；
-- 下游继续，报告 methods 表显示该步 skipped。
+- 下游继续，报告的方法表会标明该步骤已跳过。
 
 查看：
 
@@ -308,10 +308,10 @@ python -m unittest discover -s tests -v
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `no events` / 监督分支 skipped | 文件无 events | 用 `epoch.fixed` 的无监督分支；或补事件 |
+| `no events` / 监督分支已跳过 | 文件无事件 | 用 `epoch.fixed` 的无监督分支；或补事件 |
 | `modality confidence low` | 通道名/采样率/频谱证据不足 | 设置 `modality_hint`；或人工确认 |
 | `ICA requires at least 3 channels` | 通道太少 | 规则会回避 ICA，退化为回归/透传 |
 | `R-peak detection found only N peaks` | ECG 质量差/导联不对 | 检查导联/极性/滤波；必要时人工标注 |
 | 报告中文乱码 | 控制台编码，不是文件编码 | 文件为 UTF-8；用浏览器/VS Code 打开 HTML |
-| `torch backend is not installed` | 未安装 torch | 使用 `mlp_sklearn` 或安装 torch/braindecode |
+| `torch backend is not installed` | 未安装 PyTorch | 使用 `mlp_sklearn` 或安装 PyTorch/Braindecode |
 | 规则冲突 | 两条同优先级规则相反 | `rules conflicts` 查看；修订/退休一条 |

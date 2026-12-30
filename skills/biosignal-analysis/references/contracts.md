@@ -55,17 +55,17 @@ FeatureSet(
 
 ## 结果类型
 
-| 类型 | 字段 |
-|---|---|
-| `QualityReport` | metrics, bad_channels, flags, segments |
-| `SpectralResult` | freqs, psd, ch_names, method, band_power |
-| `TimeFrequencyResult` | power, freqs, times, ch_names, method, baseline |
-| `ConnectivityResult` | matrix, ch_names, method, band, pvalues |
-| `CausalResult` | matrix, ch_names, method, pvalues, lag, metadata.matrix_orientation |
-| `StatsResult` | test, statistic, pvalue, corrected_pvalue, effect_size, per_feature |
-| `ModelResult` | task, model_name, backend, metrics, cv_folds, predictions, probabilities, confusion_matrix, feature_importance |
-| `Figure` | path, caption, kind |
-| `ReportResult` | markdown_path, html_path, title, sections |
+| 结果类型 | 主要内容 | 对应字段 |
+|---|---|---|
+| `QualityReport` | 质量指标、坏道、告警与异常片段 | `metrics`、`bad_channels`、`flags`、`segments` |
+| `SpectralResult` | 频率、功率谱密度与频带功率 | `freqs`、`psd`、`ch_names`、`method`、`band_power` |
+| `TimeFrequencyResult` | 时频功率、时间轴与基线 | `power`、`freqs`、`times`、`ch_names`、`method`、`baseline` |
+| `ConnectivityResult` | 连接矩阵、频带与显著性 | `matrix`、`ch_names`、`method`、`band`、`pvalues` |
+| `CausalResult` | 有向矩阵、滞后与行列方向 | `matrix`、`ch_names`、`method`、`pvalues`、`lag`、`metadata.matrix_orientation` |
+| `StatsResult` | 检验统计量、校正前后的 p 值与效应量 | `test`、`statistic`、`pvalue`、`corrected_pvalue`、`effect_size`、`per_feature` |
+| `ModelResult` | 模型、交叉验证、预测与特征重要性 | `task`、`model_name`、`backend`、`metrics`、`cv_folds`、`predictions`、`probabilities`、`confusion_matrix`、`feature_importance` |
+| `Figure` | 图像路径、图注与类型 | `path`、`caption`、`kind` |
+| `ReportResult` | 报告路径、标题与章节 | `markdown_path`、`html_path`、`title`、`sections` |
 
 ## 输入与输出端口
 

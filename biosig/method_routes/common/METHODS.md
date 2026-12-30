@@ -1,15 +1,15 @@
 # 公共专项方法
 
-适用于 EEG、EMG、ECG。将所需方法的键与参数对象放入 `metadata.signal_methods`。常规质量检查和模态预处理仍在前。下表依据静态源码整理，尚未运行测试。
+适用于 EEG、EMG、ECG。将所需方法的键与参数对象放入 `metadata.signal_methods`。系统先检查信号质量，再按信号类型完成常规预处理，最后执行所选方法。
 
 | 方法 | 终端能力 | 参数示例 | 执行条件 |
 | --- | --- | --- | --- |
-| detrend | preprocess.detrend | `{"type":"linear"}` | 逐通道去线性趋势，可改用 constant。 |
-| bandstop | filter.bandstop | `{"l_freq":28,"h_freq":32,"order":4}` | 频率为 Hz，必须满足 0 < l_freq < h_freq ≤ 0.49 × 采样率。应核对常规预处理带通范围。 |
-| scale | preprocess.scale | `{"to_unit":"uV"}` | 仅支持 uV、mV、V。单独运行，避免后续阈值继续使用原始单位。 |
-| resample | preprocess.resample | `{"target_sfreq":128}` | 整赫兹多相重采样。目标采样率 1–20000 Hz 且低于原采样率的两倍。底层按整赫兹计算比例，非整数采样率会被拒绝。 |
-| lda | reduce.lda | `{"exploratory":true,"n_components":1}` | 基于事件分段的时域特征，用全部带标签样本拟合。至少两类有效事件，每类至少两个完整试次。输出单独保存，不连接训练或评估。 |
-| compliance | report.compliance | `{"framework":"both"}` | 本次运行仅汇总一次。可选 cobidas、tripod、both。缺项需要人工核实，不会因此启动额外分析。 |
+| 去趋势 `detrend` | `preprocess.detrend` | `{"type":"linear"}` | 逐通道去线性趋势，设为 `constant` 时只去除均值。 |
+| 带阻滤波 `bandstop` | `filter.bandstop` | `{"l_freq":28,"h_freq":32,"order":4}` | 频率为 Hz，必须满足 `0 < l_freq < h_freq ≤ 0.49 × 采样率`。应核对常规预处理带通范围。 |
+| 单位换算 `scale` | `preprocess.scale` | `{"to_unit":"uV"}` | 仅支持 `uV`、`mV`、`V`。单独运行，避免后续阈值继续使用原始单位。 |
+| 重采样 `resample` | `preprocess.resample` | `{"target_sfreq":128}` | 整赫兹多相重采样。目标采样率 1–20000 Hz 且低于原采样率的两倍。底层按整赫兹计算比例，非整数采样率会被拒绝。 |
+| 线性判别分析 `lda` | `reduce.lda` | `{"exploratory":true,"n_components":1}` | 基于事件分段的时域特征，用全部带标签样本拟合。至少两类有效事件，每类至少两个完整试次。输出单独保存，不连接训练或评估。 |
+| 合规检查 `compliance` | `report.compliance` | `{"framework":"both"}` | 本次运行仅汇总一次。可单选 `cobidas` 或 `tripod`，也可用 `both` 同时检查两项。缺项需要人工核实，不会因此启动额外分析。 |
 
 ## 组合方式
 

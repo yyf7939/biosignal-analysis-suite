@@ -29,11 +29,11 @@ raw[ECG] = 0.50*name_ecg + 0.18*sfreq_prior(ECG)
 - `alpha_ratio`：8–13 Hz / 0.5–100 Hz；
 - `high_freq_ratio`：20–0.45·fs / 0.5–100 Hz；
 - `qrs_score`：5–15 Hz 峰规律性 × 心率合理性；
-- `burstiness`：Hilbert 包络变异系数；
+- `burstiness`：希尔伯特包络变异系数；
 - `spectral_flatness`：谱平坦度。
 
-softmax 温度 3.0。用户 hint 加 0.18。  
-置信度 `<0.62` 或 margin `<0.12` → `needs_confirmation=true`。
+`softmax` 温度 3.0。用户提示加 0.18。\
+置信度 `<0.62` 或分差 `<0.12` → `needs_confirmation=true`。
 
 **为什么不是简单规则**：单一特征容易误判（例如高工频 EEG 的 high_freq_ratio 很高，像 EMG）；组合证据 + 置信度暴露更稳。
 
@@ -51,12 +51,12 @@ softmax 温度 3.0。用户 hint 加 0.18。
 | `eeg.resting_power` | `eeg_resting_power` | 0.5–45 Hz、陷波、平均参考、ICA | 无（连续） | Welch PSD、频段功率、地形图 | PSD/地形图 |
 | `eeg.motor_imagery` | `eeg_motor_imagery` | 同上 | 按事件和请求分段 | 时域及频域特征，按需建模 | 依明确要求选择分类、降维、置换检验等 |
 | `eeg.connectivity` | `eeg_connectivity` | 同上 | 固定 2 s | wPLI，频带取决于上游滤波 | 连接矩阵/图 |
-| `eeg.causal` | `eeg_causal` | 同上 | 固定 2 s | Granger（C3/C4，5 阶） | 因果矩阵/图 |
+| `eeg.causal` | `eeg_causal` | 同上 | 固定 2 s | 格兰杰（C3/C4，5 阶） | 因果矩阵/图 |
 | `eeg.erp` | `eeg_erp` | 同上 | 按事件和请求分段 | 标签平均、差异波、窗口均值 | ERP 图，置换检验需明确要求 |
 | `eeg.time_frequency` | `eeg_time_frequency` | 同上 | 事件锁时 | Morlet ERSP、基线 dB | 时频图 |
 | `eeg.qc` / `generic` | `eeg_qc` / `generic_explore` | 同上 | 无 | 波形、Welch PSD | 质量/PSD |
 | `emg.fatigue` | `emg_fatigue` | 20–450 Hz、陷波 | 1 s 窗、50% 重叠 | RMS、中值频率、均值频率、斜率 | 疲劳图，趋势检验需明确要求 |
-| `emg.activation` | `emg_activation` | 20–450 Hz、陷波 | 无 | Hilbert 包络与首次持续越阈检测 | 包络图、逐通道起点 |
+| `emg.activation` | `emg_activation` | 20–450 Hz、陷波 | 无 | 希尔伯特包络与首次持续越阈检测 | 包络图、逐通道起点 |
 | `emg.gesture` | `emg_gesture` | 20–450 Hz、陷波 | 事件锁时 | 频段功率+时域特征、SVM CV | 混淆矩阵 |
 | `ecg.hrv` | `ecg_hrv` | 0.5–40 Hz、陷波 | 无 | R 峰、RR 校正、时域/频域 HRV | RR 与频谱图，描述统计按需启用 |
 | `ecg.arrhythmia` | `ecg_arrhythmia` | 0.5–40 Hz、陷波 | 逐搏 | 节律与形态分支分别提取，优先使用节律特征 | 标签与样本满足条件时评估模型 |
@@ -103,8 +103,8 @@ softmax 温度 3.0。用户 hint 加 0.18。
 
 | 方法 | 何时用 | 假设/限制 |
 |---|---|---|
-| Butterworth 带通 | 常规 | 零相位 `sosfiltfilt`；短信号边缘效应 |
-| IIR 陷波 | 工频 | Q 越高陷波越窄；频率接近 Nyquist 拒绝 |
+| 巴特沃斯带通 | 常规 | 零相位 `sosfiltfilt`；短信号边缘效应 |
+| IIR 陷波 | 工频 | Q 越高陷波越窄；频率接近奈奎斯特频率拒绝 |
 | 带阻 | 已知噪声带 | 同带通 |
 
 ### 4.3 伪迹
@@ -122,8 +122,8 @@ softmax 温度 3.0。用户 hint 加 0.18。
 |---|---|---|
 | 固定窗 | 连接/时频/无事件 | 可能截断事件；窗长影响低频分辨率 |
 | 事件锁时 | ERP/分类 | 需要事件；越界事件丢弃 |
-| 基线校正 | 事件相关 | 基线窗必须在 epoch 内 |
-| 峰峰值拒绝 | 去伪迹 | 阈值过严会丢 Trial |
+| 基线校正 | 事件相关 | 基线窗必须在分段内 |
+| 峰峰值拒绝 | 去伪迹 | 阈值过严会丢试次 |
 
 ### 4.5 特征
 
@@ -133,10 +133,10 @@ softmax 温度 3.0。用户 hint 加 0.18。
 | 相对功率 | 跨通道可比 | 分母频段需固定 |
 | 中值/均值频率 | EMG 疲劳 | 需要持续收缩段 |
 | Hjorth | 时域复杂度 | 对幅值敏感（已标准化时） |
-| 排列熵 | 复杂度 | 参数 order 影响值 |
+| 排列熵 | 复杂度 | 参数阶数影响值 |
 | wPLI | 功能连接 | 对容积传导稳健；参考影响 |
 | PLV | 相位同步 | 易受容积传导影响 |
-| coherence | 频域连接 | 受窗长/重叠影响 |
+| 相干 | 频域连接 | 受窗长/重叠影响 |
 | HRV 时域/频域 | 自主神经 | 需要足够长/稳定节律 |
 | ECG 形态 | 研究 | 不是临床诊断指标 |
 
@@ -145,7 +145,7 @@ softmax 温度 3.0。用户 hint 加 0.18。
 | 方法 | 何时用 | 假设/限制 |
 |---|---|---|
 | PCA（DAG 中） | 无监督可视化 | 不用于监督评估 |
-| PCA（CV Pipeline 内） | 监督模型降维 | 每折拟合，防泄漏 |
+| PCA（CV 处理流程内） | 监督模型降维 | 每折拟合，防泄漏 |
 | LDA | 显式探索 | 用了标签，全量拟合会泄漏；默认不用 |
 
 ### 4.7 时频
@@ -156,24 +156,24 @@ softmax 温度 3.0。用户 hint 加 0.18。
 | STFT | 瞬态/频带变化 | 时频分辨率折中 |
 | Morlet CWT | 低频/瞬态 | 计算量较大；频率越高窗越短 |
 | ERSP | 事件相关 | 基线窗必须有效 |
-| Hilbert | 包络/相位 | 窄带假设 |
+| 希尔伯特 | 包络/相位 | 窄带假设 |
 
 ### 4.8 因果
 
 | 方法 | 何时用 | 假设/限制 |
 |---|---|---|
-| Granger | 线性、平稳、预测性因果 | 不是物理因果；VAR 阶数敏感 |
+| 格兰杰 | 线性、平稳、预测性因果 | 不是物理因果；VAR 阶数敏感 |
 | 转移熵 | 非线性有向依赖 | 分箱/样本量敏感 |
 
 ### 4.9 ML
 
 | 模型 | 何时用 | 备注 |
 |---|---|---|
-| LogReg | 小样本、线性基线 | L2 + balanced |
+| 逻辑回归 | 小样本、线性基线 | L2 正则化与类别平衡 |
 | SVM-RBF | 非线性、中小样本 | `probability=True` 用于 AUC |
-| RandomForest | 非线性、特征多 | 可给重要性 |
+| 随机森林 | 非线性、特征多 | 可给重要性 |
 | LDA | 线性判别/降维 | 与 CV 一起用 |
-| Ridge | 回归 | 连续目标 |
+| 岭回归 | 回归 | 连续目标 |
 
 统一策略：
 
@@ -189,7 +189,7 @@ metrics: accuracy, balanced_accuracy, f1_macro, roc_auc
 |---|---|---|
 | `mlp_sklearn` | 轻量基线/无 GPU | 参考实现默认 |
 | `torch` | EEGNet/DeepConvNet/自定义 | 需实现同一端口，保持 CV 契约 |
-| braindecode | 原始波形端到端 | 需额外依赖 |
+| Braindecode | 原始波形端到端 | 需额外依赖 |
 
 ### 4.11 统计
 
@@ -199,7 +199,7 @@ metrics: accuracy, balanced_accuracy, f1_macro, roc_auc
 | 趋势检验 | EMG 疲劳 | 斜率 + 置换 p |
 | 描述统计 | HRV/质量 | 均值/SD/SEM/CI |
 | 相关 | 两特征关系 | Pearson/Spearman |
-| （扩展）cluster permutation | EEG 时空 | 需空间邻接/时间聚类 |
+| （扩展）簇置换检验 | EEG 时空 | 需空间邻接/时间聚类 |
 | （扩展）混合效应 | 重复测量/多受试者 | 需 statsmodels |
 
 ---
@@ -247,7 +247,7 @@ then:
     params: {model: svm}
 ```
 
-规则只影响选择上下文；模板、端口、QC、DAG 校验仍由 selector 负责。
+规则只影响选择上下文；模板、端口、QC、DAG 校验仍由选择器负责。
 
 ---
 
@@ -255,9 +255,9 @@ then:
 
 | 风险 | 政策 |
 |---|---|
-| 监督降维泄漏 | PCA/LDA/特征选择必须在 CV Pipeline 内；DAG 中的 `reduce.pca` 仅无监督可视化 |
+| 监督降维泄漏 | PCA/LDA/特征选择必须在 CV 处理流程内；DAG 中的 `reduce.pca` 仅无监督可视化 |
 | 受试者泄漏 | `FeatureSet.groups` 存在时用 `GroupKFold`；报告注明 |
-| 类别不平衡 | `class_weight="balanced"`；报告 balanced accuracy/F1 |
+| 类别不平衡 | `class_weight="balanced"`；报告平衡准确率/F1 |
 | 多重比较 | 默认 BH FDR；报告原始 p 与校正 p |
 | 选择偏差 | 报告所有尝试的模型/参数；不隐藏失败分支 |
 | 数据泄漏 | 预处理参数（滤波/参考）可在全量数据上估计；任何使用标签的变换必须在 CV 内 |
@@ -268,18 +268,18 @@ then:
 ## 7. 选择解释与拒绝替代
 
 每个步骤的 `reason` 字段写入计划，最终进入报告“方法与流程”表。  
-规则 trace 记录：
+规则执行记录：
 
 - 哪些规则被应用/跳过/冲突；
-- 规则影响的 capability 和参数；
+- 规则影响的能力和参数；
 - 是否需要人工复核。
 
 被拒绝的替代方案应在设计/报告中说明，例如：
 
 - 不用 ICA：通道数不足/规则回避；
 - 不用 CSP：样本不足/标签不足，改用频段功率+时域特征；
-- 不用 DL：样本不足/torch 未安装；
-- 不用 Granger：通道不足/序列过短/非平稳。
+- 不用 DL：样本不足/PyTorch 未安装；
+- 不用格兰杰：通道不足/序列过短/非平稳。
 
 ---
 
@@ -288,26 +288,26 @@ then:
 | 方法组 | 能力 ID | 关键参数/假设 | 适用 |
 |---|---|---|---|
 | 源成像 | `source.locate` | `method=minnorm/sloreta`, `n_sources`, `regularization` | 模板头模型；非临床定位 |
-| 睡眠分期 | `sleep.stage` | `epoch_s=30` | Wake/N1/N2/N3/REM 规则基线 |
+| 睡眠分期 | `sleep.stage` | `epoch_s=30` | 清醒/N1/N2/N3/REM 规则基线 |
 | 发作检测 | `seizure.detect` | `window_s/step_s/threshold_z/min_duration_s` | 连续 EEG 事件候选 |
-| CSP/FBCSP/Riemannian | `ml.spatial_eval` | `method`, `n_components`, `cv` | MI/二分类，CV 内拟合 |
+| CSP/FBCSP/黎曼几何 | `ml.spatial_eval` | `method`, `n_components`, `cv` | MI/二分类，CV 内拟合 |
 | 原始波形 CNN | `dl.cnn` | `n_times/n_filters/kernel/epochs/cv` | 小样本基线 |
 | ASR/ICLabel | `artifact.asr` `.iclabel` | `cutoff/calibration_s`；`threshold/max_remove` | 连续 EEG 伪迹 |
 | 坏道/REST/CSD | `preprocess.bad_channels` `.rest` `.csd` | `method/neighbors/n_sources` | 空间预处理 |
 | FOOOF | `feature.fooof` | `freq_range/peak_threshold` | 频谱 1/f 与峰值 |
 | 微状态 | `feature.microstates` | `n_states/n_init` | 静息态 |
-| Cluster permutation | `stats.cluster_permutation` | `adjacency/threshold/n_permutations` | 时空/连接统计 |
+| 簇置换 | `stats.cluster_permutation` | `adjacency/threshold/n_permutations` | 时空/连接统计 |
 | 有向连接 | `feature.directed_connectivity` | `psi/pdc/dtf/spectral_granger` | 方向性 |
 | 图指标 | `feature.graph_metrics` | `threshold/density/n_random` | 网络拓扑 |
 | PCMCI/DYNOTEARS | `causal.discovery` | `method/maxlag/alpha` | 非线性/高维 |
-| EMG onset/MVC/HD | `feature.emg_onset` `.emg_mvc` `.hd_emg` | 阈值/MVC/ICA | sEMG/HD-EMG |
-| ECG delineation | `feature.ecg_delineation` | `qrs_half_window_s/p_window/t_window` | P/QRS/T |
+| 肌电激活起点/MVC/HD | `feature.emg_onset` `.emg_mvc` `.hd_emg` | 阈值/MVC/ICA | sEMG/HD-EMG |
+| ECG 边界定位 | `feature.ecg_delineation` | `qrs_half_window_s/p_window/t_window` | P/QRS/T |
 | AAMI | `ecg.aami_eval` | `match_window_ms` | MIT-BIH/AAMI |
 | 多模态融合 | `fusion.multimodal` | `mode=features/late` | 跨模态 |
 | DL 鲁棒性 | `dl.augment` `.domain_adapt` `.self_supervised` | 增强/CORAL/掩码 | 小样本/域漂移 |
 | ERP 成分 | `feature.erp_components` | `components/woody` | N1/P300 |
 | 外部验证 | `ml.external_validate` | `model_path` | 跨数据集 |
-| 归因/校准 | `explain.attribution` `.viz.calibration` | permutation/Brier/ECE | 解释 |
+| 归因/校准 | `explain.attribution` `.viz.calibration` | 置换/Brier/ECE | 解释 |
 | 合规 | `report.compliance` | `framework=cobidas/tripod` | 报告 |
 
 ### 8.1 标准/规范
@@ -320,9 +320,9 @@ then:
 
 ## 9. 后续方法扩展（未实现）
 
-1. braindecode EEGNet/DeepConvNet/Conformer；
-2. 完整 PCMCI+ / DYNOTEARS / 条件 Granger；
+1. Braindecode EEGNet/DeepConvNet/Conformer；
+2. 完整 PCMCI+ / DYNOTEARS / 条件格兰杰；
 3. ICLabel 官方模型 / ASR 生产参数；
-4. 个体 MRI 源成像/beamforming；
+4. 个体 MRI 源成像/波束形成；
 5. BIDS/EDF+ 注释写入、WFDB 完整 `.atr` 兼容；
 6. TRIPOD/COBIDAS 的亚组/公平性与外部验证自动化。

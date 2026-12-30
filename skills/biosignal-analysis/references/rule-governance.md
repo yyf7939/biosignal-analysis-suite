@@ -57,7 +57,7 @@ draft → validated → evaluated → approved → shadow → canary → active
 active → rollback(previous)
 ```
 
-- 校验（`validate`）检查 Schema、规则语法、允许列表、能力、意图、`supersedes` 和校验值。
+- 校验（`validate`）检查数据结构、规则语法、允许列表、能力、意图、`supersedes` 和校验值。
 - 评估（`evaluate`）运行规则级基准用例。不得违反安全约束，准确率须达到基线。
 - 审批（`approve`）低风险和中风险由一人审批，高风险由两人审批。自动审批仅在明确的低风险策略下可用。
 - 影子阶段（`shadow`）运行评估，规则暂不应用。

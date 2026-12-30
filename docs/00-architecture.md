@@ -1,9 +1,9 @@
-# 生理信号分析 skill/agent 体系：架构设计与接口规范
+# 生理信号分析技能与智能体的架构和接口
 
 版本：v0.2.0  
 日期：2026-12-14  
-目标运行平台：DeepSeek Harness（DSH）skill/agent  
-对应实现：`biosignal-analysis-suite/`（Python 3.11+，DSH skill 入口在 `skills/biosignal-analysis/`）  
+目标运行平台：DeepSeek Harness（DSH）技能与智能体\
+对应实现：`biosignal-analysis-suite/`（Python 3.11+，DSH 技能入口在 `skills/biosignal-analysis/`）\
 能力目录：`biosig catalog`\
 测试入口：`python -m unittest discover -s tests -v`\
 适用范围：EEG、EMG、ECG 的科研/工程分析；不用于临床诊断。
@@ -38,23 +38,23 @@
 - 不在本版本内实现全部设备厂商格式、全部深度学习架构、全部因果发现算法；
 - 不允许规则携带可执行代码或直接修改 Python 模块。
 
-### 0.3 五条硬不变量（Hard Invariants）
+### 0.3 五项核心约束
 
 | 编号 | 不变量 | 实现位置 |
 |---|---|---|
 | I1 | 任何计划必须包含 `qc.signal_quality`，且为每条流的首步 | `PlanBuilder._validate_protected` |
 | I2 | 只有 `MethodSelector` 能构造 `AnalysisPlan`；规则只产出 `RuleEffectSet` | `planner.py` / `rules/engine.py` |
-| I3 | 规则不能使用白名单外 effect，不能删除受保护能力 | `rules/models.py::validate_effect` |
-| I4 | 运行必须 pin `ruleset_version + ruleset_hash`；hash 不匹配拒绝启动 | `orchestrator.py` / `rules/store.py` |
+| I3 | 规则只能使用允许的动作，不能删除受保护能力 | `rules/models.py::validate_effect` |
+| I4 | 运行必须固定 `ruleset_version + ruleset_hash`；哈希值不匹配拒绝启动 | `orchestrator.py` / `rules/store.py` |
 | I5 | 监督学习的缩放/降维/特征选择必须在 CV 内拟合 | `capabilities/ml.py` / `dl.py` |
 
 ### 0.4 设计原则
 
-1. **契约先行**：跨模块只交换 `biosig/contracts.py` 中的 dataclass 或 JSON 兼容值。
+1. **契约先行**：跨模块只交换 `biosig/contracts.py` 中的数据类或 JSON 兼容值。
 2. **注册表解耦**：能力通过 `@register("stage.name")` 注册，编排器只认名字和端口。
-3. **计划是数据**：`AnalysisPlan` 是可序列化 DAG，可审阅、可 diff、可重放。
+3. **计划是数据**：`AnalysisPlan` 是可序列化 DAG，可审阅、可比较差异、可重放。
 4. **规则是声明式数据**：规则只描述“在什么上下文下偏好/参数/必需步骤是什么”，不描述代码。
-5. **失败显式化**：`SkipStep`、`optional`、`on_failure`、`warnings`、`notes` 都必须进入 manifest。
+5. **失败显式化**：`SkipStep`、`optional`、`on_failure`、`warnings`、`notes` 都必须进入运行清单。
 6. **质量优先**：QC 先于一切；坏道/工频/饱和先暴露，再决定伪迹策略。
 7. **泄漏防护**：监督变换在 CV 内；独立降维只用于无监督可视化。
 8. **安全边界**：ECG 结论只做研究指标；报告中强制免责声明。
@@ -67,22 +67,22 @@
 
 | ID | 模块 | 职责一句话 | 实现文件 | 主要接口 |
 |---|---|---|---|---|
-| M0 | 接入与数据契约 | 读取 npz/npy/csv + BIDS/EDF/EDF+/BDF/WFDB + EMG/dynamometry `.xlsx`，校验并建模 `Signal` | `biosig/ingest.py` / `formats.py` | `load_request()` / `read_bids()` / `read_emg_workbook()` |
+| M0 | 接入与数据契约 | 读取 NPZ、NPY、CSV + BIDS/EDF/EDF+/BDF/WFDB + 肌电与测力 `.xlsx`，校验并建模 `Signal` | `biosig/ingest.py` / `formats.py` | `load_request()` / `read_bids()` / `read_emg_workbook()` |
 | M1 | 信号识别 | 判断每条流是 EEG/EMG/ECG，给出置信度、证据、通道分组、质量特征 | `biosig/identification.py` | `identify()` |
 | M2 | 意图解析 | 把自然语言目的映射为意图集合（可多意图） | `biosig/intents.py` | `resolve_intents()` |
 | M3 | 方法选择 | 结合模态、意图、规则上下文选择模板并生成 DAG | `biosig/planner.py` | `MethodSelector.select()` |
-| M4 | 调用与组合 | 解析端口、拓扑执行、失败降级、登记产物、写 manifest | `biosig/orchestrator.py` | `Orchestrator.run()` |
+| M4 | 调用与组合 | 解析端口、拓扑执行、失败降级、登记产物、写运行清单 | `biosig/orchestrator.py` | `Orchestrator.run()` |
 | M5 | 预处理 | 重采样、重参考、去趋势、单位换算、坏道插值、REST/CSD | `capabilities/preprocess.py` / `spatial_advanced.py` | `preprocess.*` |
 | M6 | 滤波 | 带通、陷波、带阻 | `capabilities/filtering.py` | `filter.*` |
 | M7 | 伪迹去除 ★ | ICA、参考回归、ASR、ICLabel 风格成分分类 | `capabilities/artifact.py` / `advanced_artifact.py` | `artifact.*` |
 | M8 | 分段 ★ | 固定窗、事件锁时、基线、拒绝 | `capabilities/epoching.py` | `epoch.*` |
-| M9 | 特征提取 ★ | 频域、时域/复杂度、连接、HRV、EMG 疲劳/onset/MVC/HD、ECG 形态/边界、ERP/成分、FOOOF、微状态、图指标、有向连接 | `capabilities/features*.py` / `spectral_advanced.py` / `network_advanced.py` / `emg_ecg_advanced.py` | `feature.*` |
+| M9 | 特征提取 ★ | 频域、时域/复杂度、连接、HRV、EMG 疲劳/起点/MVC/HD、ECG 形态/边界、ERP/成分、FOOOF、微状态、图指标、有向连接 | `capabilities/features*.py` / `spectral_advanced.py` / `network_advanced.py` / `emg_ecg_advanced.py` | `feature.*` |
 | M10 | 特征降维 | PCA（无监督可视化）、LDA（显式高风险） | `capabilities/reduction.py` | `reduce.*` |
-| M11 | 时频分析 | Welch、STFT、Morlet CWT、ERSP、Hilbert 包络 | `capabilities/timefreq.py` | `tf.*` |
-| M12 | 因果分析 | Granger、转移熵、PSI/PDC/DTF、PCMCI/DYNOTEARS-lite | `capabilities/causal.py` / `causal_advanced.py` | `causal.*` |
-| M13 | 机器学习 | 交叉验证分类/回归、CSP/FBCSP/Riemannian、嵌套 CV、校准、外部验证 | `capabilities/ml.py` / `spatial_advanced.py` | `ml.*` |
+| M11 | 时频分析 | Welch、STFT、Morlet CWT、ERSP、希尔伯特包络 | `capabilities/timefreq.py` | `tf.*` |
+| M12 | 因果分析 | 格兰杰、转移熵、PSI/PDC/DTF、PCMCI/DYNOTEARS-lite | `capabilities/causal.py` / `causal_advanced.py` | `causal.*` |
+| M13 | 机器学习 | 交叉验证分类/回归、CSP/FBCSP/黎曼几何、嵌套 CV、校准、外部验证 | `capabilities/ml.py` / `spatial_advanced.py` | `ml.*` |
 | M14 | 深度学习 | MLP、原始波形 CNN、增强/域适应/自监督 | `capabilities/dl.py` / `fusion_dl.py` | `dl.*` |
-| M15 | 统计检验 ★ | 置换检验、趋势、描述、相关、FDR、cluster permutation、连接显著性 | `capabilities/stats.py` / `network_advanced.py` | `stats.*` |
+| M15 | 统计检验 ★ | 置换检验、趋势、描述、相关、FDR、簇置换检验、连接显著性 | `capabilities/stats.py` / `network_advanced.py` | `stats.*` |
 | M16 | 可视化 ★ | 波形、PSD、地形图、连接、因果、混淆、疲劳、HRV、时频、校准 | `capabilities/viz.py` / `explain_ml.py` | `viz.*` |
 | M17 | 报告 ★ | 方法/质量/结果/统计/COBIDAS/TRIPOD/可解释性/AAMI/溯源/免责声明 | `capabilities/report.py` / `compliance.py` | `report.export` |
 | M18 | 自更新 | 规则提案、校验、评估、审批、灰度、回滚、审计 | `biosig/rules/*.py` | `RuleService` |
@@ -92,22 +92,22 @@
 
 ### 1.2 能力模块清单（81 个）
 
-| stage | 能力 |
+| 处理阶段 | 能力 |
 |---|---|
-| qc | `qc.signal_quality` |
-| preprocess | `preprocess.resample` `.reference` `.detrend` `.scale` |
-| filter | `filter.bandpass` `.notch` `.bandstop` |
-| artifact | `artifact.ica` `.regression` |
-| epoch | `epoch.fixed` `.events` `.baseline` `.reject` |
-| feature | `feature.spectral` `.time_domain` `.connectivity` `.hrv` `.emg_fatigue` `.ecg_morphology` `.erp` `.merge` |
-| reduce | `reduce.pca` `.lda` |
-| timefreq | `tf.welch` `.stft` `.cwt` `.ersp` `.hilbert` |
-| causal | `causal.granger` `.transfer_entropy` |
-| ml | `ml.train_eval` |
-| dl | `dl.train_eval` |
-| stats | `stats.permutation_test` `.trend` `.describe` `.correlation` |
-| viz | `viz.timeseries` `.psd` `.topomap` `.connectivity` `.causal` `.confusion` `.feature_importance` `.feature_scatter` `.fatigue` `.hrv` `.tfr` |
-| report | `bundle.collect` `report.export` `report.compliance` |
+| 质量控制（`qc`） | `qc.signal_quality` |
+| 预处理（`preprocess`） | `preprocess.resample` `.reference` `.detrend` `.scale` |
+| 滤波（`filter`） | `filter.bandpass` `.notch` `.bandstop` |
+| 伪迹处理（`artifact`） | `artifact.ica` `.regression` |
+| 信号分段（`epoch`） | `epoch.fixed` `.events` `.baseline` `.reject` |
+| 特征提取（`feature`） | `feature.spectral` `.time_domain` `.connectivity` `.hrv` `.emg_fatigue` `.ecg_morphology` `.erp` `.merge` |
+| 降维（`reduce`） | `reduce.pca` `.lda` |
+| 时频分析（`timefreq`） | `tf.welch` `.stft` `.cwt` `.ersp` `.hilbert` |
+| 因果分析（`causal`） | `causal.granger` `.transfer_entropy` |
+| 机器学习（`ml`） | `ml.train_eval` |
+| 深度学习（`dl`） | `dl.train_eval` |
+| 统计检验（`stats`） | `stats.permutation_test` `.trend` `.describe` `.correlation` |
+| 可视化（`viz`） | `viz.timeseries` `.psd` `.topomap` `.connectivity` `.causal` `.confusion` `.feature_importance` `.feature_scatter` `.fatigue` `.hrv` `.tfr` |
+| 报告（`report`） | `bundle.collect` `report.export` `report.compliance` |
 | 按需分析 | `source.locate`；`sleep.stage`；`seizure.detect`；`artifact.asr` `.iclabel`；`preprocess.bad_channels` `.rest` `.csd`；`feature.fooof` `.microstates` `.directed_connectivity` `.graph_metrics` `.emg_onset` `.emg_mvc` `.hd_emg` `.ecg_delineation` `.erp_components`；`stats.cluster_permutation` `.connectivity_test`；`causal.discovery`；`ecg.aami_eval`；`ml.spatial_eval` `.external_validate`；`dl.cnn` `.augment` `.domain_adapt` `.self_supervised`；`fusion.multimodal`；`explain.attribution`；`viz.calibration` |
 
 > 查看运行时目录：`python -m biosig catalog`。
@@ -119,15 +119,15 @@
 | 真实格式 | `read_edf/write_edf`、`read_wfdb/write_wfdb`、`read_bids/write_bids`（M0 函数） | M0 | 接入层 |
 | 源/空间 | `source.locate`、`preprocess.bad_channels`、`preprocess.rest`、`preprocess.csd` | M9/M11/M5 | 预处理后/参考阶段 |
 | 临床 | `sleep.stage`、`seizure.detect` | M9/M13 | 分段/连续特征后 |
-| 解码/DL | `ml.spatial_eval`、`dl.cnn`、`dl.augment`、`dl.domain_adapt`、`dl.self_supervised` | M13/M14 | epoch → CV/训练 |
+| 解码/DL | `ml.spatial_eval`、`dl.cnn`、`dl.augment`、`dl.domain_adapt`、`dl.self_supervised` | M13/M14 | 分段 → CV/训练 |
 | 伪迹/频谱 | `artifact.asr`、`artifact.iclabel`、`feature.fooof`、`feature.microstates` | M7/M9/M10 | 滤波/ICA/PSD 后 |
 | 网络/因果 | `stats.cluster_permutation`、`feature.directed_connectivity`、`feature.graph_metrics`、`stats.connectivity_test`、`causal.discovery` | M15/M9/M12 | 连接/因果/统计 |
 | EMG/ECG | `feature.emg_onset`、`feature.emg_mvc`、`feature.hd_emg`、`feature.ecg_delineation`、`ecg.aami_eval` | M9 | EMG/ECG 特征 |
 | 融合/解释/合规 | `fusion.multimodal`、`feature.erp_components`、`ml.external_validate`、`explain.attribution`、`viz.calibration`、`report.compliance` | M4/M9/M13/M14/M16/M17 | 模型后/报告前 |
-| 升级 | `feature.hrv`（Kubios 风格 RR 校正）、`ml.train_eval`（nested CV、Brier/ECE） | M9/M13 | 原位置 |
+| 升级 | `feature.hrv`（Kubios 风格 RR 校正）、`ml.train_eval`（嵌套交叉验证、Brier/ECE） | M9/M13 | 原位置 |
 
 依赖取舍见 `docs/05-real-data-and-compliance.md`：表中方法采用
-numpy/scipy/sklearn 实现；MNE/torch/braindecode/wfdb/fooof 保持可替换适配器。
+NumPy、SciPy 和 scikit-learn 实现；MNE/PyTorch/Braindecode/wfdb/fooof 保持可替换适配器。
 
 ---
 
@@ -219,9 +219,9 @@ flowchart LR
 
 | 回路 | 触发 | 处理 | 记录 |
 |---|---|---|---|
-| 质量反馈 | QC 发现工频/坏道/饱和 | 规则要求陷波、ICA 降级为回归、可视化提示 | `QualityReport.flags`、step warnings |
-| 失败反馈 | ICA 不收敛、无事件、标签不足 | `SkipStep` + 透传/跳过/失败；不静默吞掉 | `StepRecord.status/error`、manifest notes |
-| 规则反馈 | 新证据/误判/新方法 | 提案 → 校验 → 评估 → 审批 → 灰度 → 监控 → 回滚 | 规则库版本、audit、冲突记录 |
+| 质量反馈 | QC 发现工频/坏道/饱和 | 规则要求陷波、ICA 降级为回归、可视化提示 | `QualityReport.flags`、步骤警告 |
+| 失败反馈 | ICA 不收敛、无事件、标签不足 | `SkipStep` + 透传/跳过/失败；不静默吞掉 | `StepRecord.status/error`、运行清单说明 |
+| 规则反馈 | 新证据/误判/新方法 | 提案 → 校验 → 评估 → 审批 → 灰度 → 监控 → 回滚 | 规则库版本、审计记录、冲突记录 |
 
 ---
 
@@ -249,7 +249,7 @@ flowchart LR
 | `Figure` | `path, caption, kind` | 图表产物 |
 | `ReportResult` | `markdown_path, html_path, title, sections` | 报告产物 |
 
-### 3.2 Capability 协议
+### 3.2 能力协议
 
 ```python
 class Capability(Protocol):
@@ -320,8 +320,8 @@ AnalysisPlan:
 
 | 文件 | 内容 |
 |---|---|
-| `manifest.json` | request、plan、每个 step 的状态/耗时/错误/warnings/metrics、规则集 hash、环境 |
-| `results.json` | 步骤指标、产物摘要、notes（适合程序读取） |
+| `manifest.json` | 请求、计划、每个步骤的状态/耗时/错误/警告/指标、规则集哈希值、环境 |
+| `results.json` | 步骤指标、产物摘要、说明（适合程序读取） |
 | `events.jsonl` | 运行/步骤开始结束事件（适合日志系统） |
 | `artifacts/<step>.<port>.json` | 端口摘要（类型、形状、关键指标） |
 | `report.md` / `report.html` | 人类可读报告 |
@@ -340,9 +340,9 @@ AnalysisPlan:
 - **职责**：把用户文件变为合法 `Signal`；校验维度、通道数、采样率、事件；记录来源路径。
 - **输入**：`AnalysisRequest.signals[*]`（`SignalRecord`）。
 - **输出**：`LoadedDataset(signals: list[Signal], warnings, metadata)`。
-- **依赖**：`contracts.Signal/Event`；numpy；可选厂商 reader 适配器。
+- **依赖**：`contracts.Signal/Event`；NumPy；可选厂商读取器适配器。
 - **调用关系**：被 `Orchestrator.plan_only()` 首先调用；输出交给 M1。
-- **替换点**：新增 `.edf/.bdf/.cnt/.wfdb` reader，只要返回同样的 `Signal`。
+- **替换点**：新增 `.edf/.bdf/.cnt/.wfdb` 读取器，只要返回同样的 `Signal`。
 - **失败模式**：文件不存在、维度不匹配、无 `sfreq`、事件越界；抛 `IngestError`，不进入计划。
 
 支持格式：
@@ -350,15 +350,15 @@ AnalysisPlan:
 | 格式 | 规则 |
 |---|---|
 | `.npz` | `data`、`sfreq`、可选 `ch_names/units/events/event_onsets/event_labels` |
-| `.npy` | 需要同名 `.json` sidecar 或请求中给 `sfreq/ch_names` |
-| `.csv/.tsv` | 首行表头；可含 `time` 列；无 time 列时必须给 `sfreq` |
+| `.npy` | 需要同名 `.json` 配套文件或请求中给 `sfreq/ch_names` |
+| `.csv/.tsv` | 首行表头；可含 `time` 列；无时间列时必须给 `sfreq` |
 
 ### M1 信号识别（`identification.py`）
 
 - **职责**：判断每条流的主模态；输出置信度、证据、通道分组、质量特征；暴露冲突。
 - **输入**：`list[Signal]` + 可选 `hints: dict[signal_id, modality]`。
 - **输出**：`IdentificationResult(streams: list[StreamDecision], recording_primary, notes)`。
-- **依赖**：numpy/scipy；无监督，不依赖规则。
+- **依赖**：NumPy/SciPy；无监督，不依赖规则。
 - **调用关系**：M0 → M1 → M2；M1 的质量特征同时供 M18 规则条件使用。
 - **替换点**：可替换为训练好的模态分类器；输出结构不变。
 - **失败模式**：置信度低 → `needs_confirmation=True`；请求设置 `abort_on_ambiguous=true` 时抛 `AmbiguousModalityError`；混合通道 → 拆流。
@@ -369,8 +369,8 @@ AnalysisPlan:
 |---|---|---|---|
 | 通道名 | 10-20/10-10 模式 | EMG/MUSCLE/CHIN… | ECG/EKG/II/V1-6 |
 | 采样率先验 | ~250 Hz | ~1000 Hz | ~500 Hz |
-| 频谱 | alpha 8–13 占比 | >20 Hz 占比、谱平坦度 | 5–15 Hz QRS 规律性 |
-| 时域 | 低 burstiness | 包络变异大 | R 峰规则、RR 变异 |
+| 频谱 | α 8–13 占比 | >20 Hz 占比、谱平坦度 | 5–15 Hz QRS 规律性 |
+| 时域 | 突发性低 | 包络变异大 | R 峰规则、RR 变异 |
 | 质量 | 工频、平线、饱和、NaN | 同左 | 同左 |
 
 输出示例：
@@ -396,25 +396,25 @@ AnalysisPlan:
 - **输出**：`IntentResolution(matches: list[IntentMatch], unmatched_goal, notes)`。
 - **依赖**：`contracts.Intent`；无状态。
 - **调用关系**：M1 → M2 → M18 → M3。规则的 `route_hint` 及任务标签不能独立授权专项。
-- **替换点**：可接入 LLM/embedding 分类器；只要输出 `IntentMatch(intent_id, modality, score, source)`。
+- **替换点**：可接入 LLM/向量嵌入分类器；只要输出 `IntentMatch(intent_id, modality, score, source)`。
 - **范围控制**：无指定专项时按信号模态执行基础清单。先展示计划，首次分析或增删方法时等用户确认。
 
 意图目录（节选）：
 
-| intent_id | 模态 | 触发词（节选） | 模板 |
+| 意图编号 `intent_id` | 模态 | 触发词（节选） | 模板 |
 |---|---|---|---|
 | `eeg.basic` | EEG | 常规脑电、基础分析 | `eeg_basic` |
 | `emg.basic` | EMG | 常规肌电、基础分析 | `emg_basic` |
 | `ecg.basic` | ECG | 常规心电、基础分析 | `ecg_basic` |
-| `eeg.resting_power` | EEG | 静息、resting、alpha、功率、PSD | `eeg_resting_power` |
-| `eeg.motor_imagery` | EEG | 运动想象、motor imagery、MI、BCI | `eeg_motor_imagery` |
-| `eeg.connectivity` | EEG | 连接、coherence、wPLI、网络 | `eeg_connectivity` |
-| `eeg.causal` | EEG | 因果、Granger、有效连接 | `eeg_causal` |
+| `eeg.resting_power` | EEG | 静息、`resting`、`alpha`、功率、PSD | `eeg_resting_power` |
+| `eeg.motor_imagery` | EEG | 运动想象、`motor imagery`、MI、BCI | `eeg_motor_imagery` |
+| `eeg.connectivity` | EEG | 连接、`coherence`、wPLI、网络 | `eeg_connectivity` |
+| `eeg.causal` | EEG | 因果、`Granger`、有效连接 | `eeg_causal` |
 | `eeg.erp` | EEG | ERP、事件相关、诱发电位 | `eeg_erp` |
 | `eeg.time_frequency` | EEG | 时频、ERSP、小波 | `eeg_time_frequency` |
-| `emg.fatigue` | EMG | 疲劳、fatigue | `emg_fatigue` |
-| `emg.activation` | EMG | 激活起点、onset | `emg_activation` |
-| `emg.gesture` | EMG | 手势、gesture、假肢 | `emg_gesture` |
+| `emg.fatigue` | EMG | 疲劳、`fatigue` | `emg_fatigue` |
+| `emg.activation` | EMG | 激活起点、`onset` | `emg_activation` |
+| `emg.gesture` | EMG | 手势、`gesture`、假肢 | `emg_gesture` |
 | `ecg.hrv` | ECG | HRV、心率变异、LF/HF | `ecg_hrv` |
 | `ecg.arrhythmia` | ECG | 心律失常、房颤、早搏 | `ecg_arrhythmia` |
 | `ecg.morphology` | ECG | 形态、QRS、ST | `ecg_morphology` |
@@ -422,7 +422,7 @@ AnalysisPlan:
 
 ### M3 方法选择（`planner.py::MethodSelector`）
 
-- **职责**：把“模态 + 意图 + 规则上下文”编译为 `AnalysisPlan`；负责模板、去重、参数合并、报告 sink、DAG 校验。
+- **职责**：把“模态 + 意图 + 规则上下文”编译为 `AnalysisPlan`；负责模板、去重、参数合并、报告汇总节点、DAG 校验。
 - **输入**：`AnalysisRequest`、`IdentificationResult`、`IntentResolution`、`signals_by_id`、`effects_by_signal`、`RulesetSnapshot`。
 - **输出**：`AnalysisPlan`。
 - **依赖**：M1/M2、`CapabilityRegistry`、`RuleEffectSet`；不直接执行任何算法。
@@ -435,7 +435,7 @@ AnalysisPlan:
 1. 规则 `route_hint` 扩展意图候选（不直接改模板）；
 2. 按信号/意图选择模板；
 3. 共享预处理按 `dedupe_key` 去重；
-4. 合并规则参数（per-signal `current_effects`，避免 ECG 参数污染 EEG）；
+4. 合并规则参数（逐条信号应用 `current_effects`，避免 ECG 参数污染 EEG）；
 5. `_ensure_required` 检查必需步骤；
 6. 自动收集终端结果 → `bundle.collect` → `report.export`；
 7. `_validate_refs` / `_validate_protected` / `_topological`。
@@ -446,13 +446,13 @@ AnalysisPlan:
 - **输入**：`AnalysisRequest`、`workdir`、`run_id`、`fail_fast`。
 - **输出**：`RunResult(manifest, store, plan, workdir, warnings)`。
 - **依赖**：M0-M3、M18 规则库、`ArtifactStore`、`EventLogger`。
-- **调用关系**：CLI / DSH skill → M4 → 能力模块。
+- **调用关系**：CLI / DSH 技能 → M4 → 能力模块。
 - **替换点**：可替换为 Argo/Airflow/Prefect 执行器；计划格式不变。
 - **失败模式**：
-  - 参数校验失败 → 该 step failed；
-  - `SkipStep` + 单 `signal→signal` → 透传并记 skipped；
-  - optional → skipped；
-  - required 且不可降级 → failed，整体 `status=failed`；
+  - 参数校验失败 → 该步骤失败；
+  - `SkipStep` + 单 `signal→signal` → 透传并记已跳过；
+  - 可选 → 已跳过；
+  - 必需项且不可降级 → 失败，整体 `status=failed`；
   - `fail_fast=true` 立即停止，否则继续执行可执行分支。
 
 执行伪代码：
@@ -476,7 +476,7 @@ write(manifest, results, events)
 - **职责**：重采样、重参考、去趋势、单位换算。
 - **输入**：`Signal`；参数见下。
 - **输出**：`Signal`（同通道语义；`metadata` 记录变换）。
-- **依赖**：scipy；不做质量判断（M18 负责）。
+- **依赖**：SciPy；不做质量判断（M18 负责）。
 - **调用关系**：M3 模板把 `qc.signal_quality.signal` 串到 `filter.bandpass`，再到 `preprocess.reference`。
 - **替换点**：MNE `set_eeg_reference`/`resample` 适配器。
 - **失败模式**：非法参考通道、单位不支持、目标采样率非法 → `ValueError`。
@@ -490,22 +490,22 @@ write(manifest, results, events)
 
 ### M6 滤波（`capabilities/filtering.py`）
 
-- **职责**：零相位 Butterworth 带通/带阻；IIR 陷波。
+- **职责**：零相位巴特沃斯带通/带阻；IIR 陷波。
 - **输入**：`Signal`。
-- **输出**：`Signal`（`metadata` 记录 band/notch）。
-- **依赖**：scipy.signal。
-- **调用关系**：QC 之后、参考/ICA 之前；EEG 0.5–45 Hz，EMG 20–450 Hz，ECG 0.5–40 Hz（均按 Nyquist 截断）。
-- **替换点**：FIR/多相滤波、MNE filter 适配器。
-- **失败模式**：截止频率越界、短信号边缘效应（warning）。
+- **输出**：`Signal`（`metadata` 记录带通和陷波参数）。
+- **依赖**：`scipy.signal`。
+- **调用关系**：QC 之后、参考/ICA 之前；EEG 0.5–45 Hz，EMG 20–450 Hz，ECG 0.5–40 Hz（均按奈奎斯特频率截断）。
+- **替换点**：FIR/多相滤波、MNE 滤波适配器。
+- **失败模式**：截止频率越界、短信号边缘效应（警告）。
 
 ### M7 伪迹去除（`artifact.py`）★
 
 - **职责**：ICA 去眼电/肌电/心电伪迹；无参考时按峰度筛选；低通道数退化为回归。
 - **输入**：`Signal`；参数 `n_components/max_iter/remove_kurtosis/max_remove/reference_channels`。
 - **输出**：`signal`（重构后）、`components`（剔除索引、峰度、分数）。
-- **依赖**：sklearn FastICA；numpy。
+- **依赖**：scikit-learn FastICA；NumPy。
 - **调用关系**：EEG 预处理链中 `preprocess.reference → artifact.ica → epoch/tf`。
-- **替换点**：ASR、ICLabel、EEGLAB ICA、wavelet regression。
+- **替换点**：ASR、ICLabel、EEGLAB ICA、小波回归。
 - **失败模式**：通道数 <3、FastICA 不收敛、平均参考导致秩亏 → `SkipStep`；计划可透传原始信号并记录。
 - **重要实现细节**：`n_components` 被限制在有效秩内，避免平均参考后重构塌缩。
 
@@ -514,12 +514,12 @@ write(manifest, results, events)
 - **职责**：固定窗/事件锁时分段、基线校正、峰峰值拒绝。
 - **输入**：`Signal`（事件锁时需 `events`）。
 - **输出**：`Epochs(N×C×T)`，含 `labels/sample_ids/metadata`。
-- **依赖**：numpy。
+- **依赖**：NumPy。
 - **调用关系**：
   - 事件相关/分类：`epoch.events`；
   - 连接/因果/时频：`epoch.fixed`。
-- **替换点**：MNE Epochs、FieldTrip trialfun 适配器。
-- **失败模式**：无事件、所有 epoch 被拒绝、窗口越界 → `SkipStep` 或 `ValueError`。
+- **替换点**：MNE Epochs、FieldTrip `trialfun` 适配器。
+- **失败模式**：无事件、所有分段被拒绝、窗口越界 → `SkipStep` 或 `ValueError`。
 
 ### M9 特征提取（`features.py`）★
 
@@ -531,15 +531,15 @@ write(manifest, results, events)
 | `feature.spectral` | `Epochs` | `FeatureSet`（频段功率/相对功率/中值频率/谱熵） | `bands, relative, include_median_freq` |
 | `feature.time_domain` | `Epochs` | `FeatureSet`（均值/标准差/RMS/偏度/峰度/峰峰值/过零率/线长/Hjorth/排列熵） | `include_hjorth, include_entropy` |
 | `feature.connectivity` | `Epochs` | `ConnectivityResult` | `method(wpli/plv/coherence/imag_coherence), band` |
-| `feature.hrv` | `Signal` | `FeatureSet`（单样本，metadata 含 RR/PSD） | `fs_interp, lf, hf, remove_ectopic` |
+| `feature.hrv` | `Signal` | `FeatureSet`（单样本，元数据含 RR/PSD） | `fs_interp, lf, hf, remove_ectopic` |
 | `feature.emg_fatigue` | `Signal` | `FeatureSet`（逐窗 RMS/中值频率/均值频率 + 斜率） | `window_s, overlap, band` |
 | `feature.ecg_morphology` | `Signal` | `FeatureSet`（R 幅值/QRS 宽度/ST 代理/T 波/相邻 RR） | `window` |
 | `feature.erp` | `Epochs` | `erp: Signal` + `features: FeatureSet` | `window, contrast` |
 | `feature.merge` | 两个 `FeatureSet` | `FeatureSet` | `prefix` |
 
-- **依赖**：numpy/scipy；`feature.emg_fatigue`/`hrv` 内部做 R 峰/中值频率。
+- **依赖**：NumPy/SciPy；`feature.emg_fatigue`/`hrv` 内部做 R 峰/中值频率。
 - **调用关系**：分段之后；ML/DL/统计/可视化之前。
-- **替换点**：CSP、FBCSP、 Riemannian、catch22、HRV 非线性特征。
+- **替换点**：CSP、FBCSP、 黎曼几何、catch22、HRV 非线性特征。
 - **失败模式**：标签不足、样本太少、频段越界 → `SkipStep`/`ValueError`。
 
 ### M10 特征降维（`reduction.py`）
@@ -547,17 +547,17 @@ write(manifest, results, events)
 - **职责**：PCA 无监督降维/可视化；LDA 有监督降维（显式高风险）。
 - **输入**：`FeatureSet`。
 - **输出**：`features`（变换后）、`embedding`（PCA 前两维）、`model`（解释方差）。
-- **依赖**：sklearn。
+- **依赖**：scikit-learn。
 - **调用关系**：
   - 计划中的 `reduce.pca` 只用于可视化；
-  - **监督评估的 PCA 在 `ml.train_eval`/`dl.train_eval` 的 Pipeline 内**，不在 DAG 中预先拟合。
+  - **监督评估的 PCA 在 `ml.train_eval`/`dl.train_eval` 的处理流程内**，不在 DAG 中预先拟合。
 - **替换点**：UMAP、t-SNE、因子分析、稀疏 PCA。
 - **失败模式**：样本/特征不足、LDA 类别不足 → `SkipStep`。
 - **泄漏政策**：`reduce.lda` 标记 `fit_scope=supervised_full_dataset_exploratory_only`，默认模板不使用。
 
 ### M11 时频分析（`timefreq.py`）
 
-- **职责**：连续信号 PSD、STFT、Morlet CWT、ERSP、Hilbert 包络。
+- **职责**：连续信号 PSD、STFT、Morlet CWT、ERSP、希尔伯特包络。
 - **输入/输出**：
 
 | 能力 | 输入 | 输出 | 参数 |
@@ -568,44 +568,44 @@ write(manifest, results, events)
 | `tf.ersp` | `Epochs` | `TimeFrequencyResult` | `freqs, baseline, n_cycles` |
 | `tf.hilbert` | `Signal` | `Signal`（包络） | `smooth_s, normalize` |
 
-- **依赖**：scipy.signal；Morlet 用 FFT 卷积。
+- **依赖**：`scipy.signal`；Morlet 用 FFT 卷积。
 - **调用关系**：静息 PSD、EMG 包络、ERP 时频、报告图。
-- **替换点**：MNE time_frequency、FieldTrip、superlet。
-- **失败模式**：信号过短、基线窗不重叠、频率超过 Nyquist。
+- **替换点**：MNE 的 `time_frequency` 模块、FieldTrip、superlet。
+- **失败模式**：信号过短、基线窗不重叠、频率超过奈奎斯特频率。
 
 ### M12 因果分析（`causal.py`）
 
-- **职责**：双变量 Granger（VAR F 检验）、转移熵（分箱）。
+- **职责**：双变量格兰杰（VAR F 检验）、转移熵（分箱）。
 - **输入**：`Epochs`；`channels`、`maxlag`、`bins/history`。
 - **输出**：`CausalResult(matrix, pvalues, ch_names, method, lag, matrix_orientation="target_x_source")`。
-- **依赖**：numpy/scipy。
+- **依赖**：NumPy/SciPy。
 - **调用关系**：`epoch.fixed → causal.granger → viz.causal`。
-- **替换点**：PCMCI、DYNOTEARS、条件 Granger、PDC。
+- **替换点**：PCMCI、DYNOTEARS、条件格兰杰、PDC。
 - **失败模式**：通道不足、序列过短、VAR 病态 → `SkipStep`。
-- **解释边界**：Granger 是预测性因果，不是物理因果；报告必须写明假设。
+- **解释边界**：格兰杰是预测性因果，不是物理因果；报告必须写明假设。
 
 ### M13 机器学习（`ml.py`）
 
 - **职责**：交叉验证分类/回归；指标、混淆矩阵、特征重要性；保存最终模型。
 - **输入**：`FeatureSet`（必须含 `y`；可选 `groups`）。
 - **输出**：`ModelResult`。
-- **依赖**：sklearn。
+- **依赖**：scikit-learn。
 - **调用关系**：`feature.merge → ml.train_eval → viz.confusion/feature_importance`。
 - **替换点**：XGBoost/LightGBM、校准、嵌套 CV、受试者分组 CV。
 - **失败模式**：标签不足、每类样本过少、CV 失败 → `SkipStep`。
-- **泄漏防护**：`SimpleImputer → StandardScaler → PCA → classifier` 全部在 Pipeline 内，`cross_val_predict` 只产出折外预测。
+- **泄漏防护**：`SimpleImputer → StandardScaler → PCA → classifier` 全部在处理流程内，`cross_val_predict` 只产出折外预测。
 - **默认模型**：`logreg`（运动想象）、`svm`（手势）、`rf`（心律失常）。
 
 ### M14 深度学习（`dl.py`）
 
-- **职责**：神经网络基线；提供 torch/braindecode 适配器契约。
+- **职责**：神经网络基线；提供 PyTorch/Braindecode 适配器契约。
 - **输入**：`FeatureSet`（当前参考实现）；`hidden_layer_sizes/cv/max_iter`。
 - **输出**：`ModelResult(backend="mlp_sklearn")`。
-- **依赖**：sklearn MLP；可选 torch/braindecode。
+- **依赖**：scikit-learn MLP；可选 PyTorch/Braindecode。
 - **调用关系**：与 M13 并行，用同一 CV 契约复核线性模型。
 - **替换点**：`backend="torch"` 时实现 `TorchMLP`/`EEGNet`/`DeepConvNet` 适配器；保持 `ModelResult` 字段。
-- **失败模式**：torch 未安装 → `SkipStep` 并提示安装；样本不足 → `SkipStep`。
-- **诚实标注**：`mlp_sklearn` 是轻量基线，不是完整深度学习流水线；报告中必须显示 backend。
+- **失败模式**：PyTorch 未安装 → `SkipStep` 并提示安装；样本不足 → `SkipStep`。
+- **诚实标注**：`mlp_sklearn` 是轻量基线，不是完整深度学习流水线；报告中必须显示后端。
 
 ### M15 统计检验（`stats.py`）★
 
@@ -619,27 +619,27 @@ write(manifest, results, events)
 | `stats.describe` | `FeatureSet` | `StatsResult` | 均值/SD/SEM/95% CI |
 | `stats.correlation` | `FeatureSet` | `StatsResult` | Pearson/Spearman |
 
-- **依赖**：numpy/scipy。
+- **依赖**：NumPy/SciPy。
 - **调用关系**：特征/模型之后、报告之前。
-- **替换点**：混合效应模型、cluster-based permutation、贝叶斯因子。
+- **替换点**：混合效应模型、簇置换检验、贝叶斯因子。
 - **失败模式**：每类样本不足、无有限值、指标不存在 → `SkipStep`。
 - **多重比较**：默认 `fdr_bh`；报告同时给原始 p 与校正 p。
 
 ### M16 可视化（`viz.py`）★
 
-- **职责**：把中间/终端结果转为 PNG，并附 caption。
+- **职责**：把中间/终端结果转为 PNG，并附图注。
 - **输入/输出**：各 `viz.*` 接收 `Signal`/`SpectralResult`/`ConnectivityResult`/`CausalResult`/`ModelResult`/`FeatureSet`/`TimeFrequencyResult`，输出 `Figure(path, caption, kind)`。
-- **依赖**：matplotlib（Agg 后端）；可选 CJK 字体。
+- **依赖**：Matplotlib（Agg 后端）；可选 CJK 字体。
 - **调用关系**：各分析分支末端；`bundle.collect` 汇总；`report.export` 嵌入。
 - **替换点**：Plotly/Altair/交互式 HTML；只要输出 `Figure`。
-- **失败模式**：无标准 10-20 位置 → topomap `SkipStep`；模型无混淆矩阵 → `SkipStep`。
+- **失败模式**：无标准 10-20 位置 → 地形图 `SkipStep`；模型无混淆矩阵 → `SkipStep`。
 
 ### M17 报告（`report.py`）★
 
-- **职责**：把 bundle 中的质量、模型、统计、连接、因果、图表、方法计划、规则版本、免责声明汇总为 MD+HTML。
+- **职责**：把结果集合中的质量、模型、统计、连接、因果、图表、方法计划、规则版本、免责声明汇总为 MD+HTML。
 - **输入**：`bundle`（`bundle.collect` 的动态端口字典）。
 - **输出**：`ReportResult(markdown_path, html_path, title, sections)`。
-- **依赖**：标准库 + matplotlib 已生成的图；不重新计算。
+- **依赖**：标准库 + Matplotlib 已生成的图；不重新计算。
 - **调用关系**：计划的最后一个 `report.export`。
 - **替换点**：Quarto/LaTeX/PDF、机构模板。
 - **失败模式**：无终端结果 → 仍生成最小报告；图表路径失效 → 报告保留文字。
@@ -652,7 +652,7 @@ write(manifest, results, events)
 - **依赖**：M19 注册表（校验能力存在）、M3（评估选择影响）、文件锁/原子写。
 - **调用关系**：M18 只向 M3 提供 `RuleEffectSet`；M3 始终是计划构造者。
 - **替换点**：SQLite/Postgres 规则库、OPA/Rego 策略引擎、实验平台。
-- **失败模式**：校验失败 → proposal rejected；评估不通过 → rejected；并发激活 → CAS 失败；hash 不匹配 → 拒绝启动。
+- **失败模式**：校验失败 → 拒绝提案；评估不通过 → 拒绝提案；并发激活 → CAS 失败；哈希值不匹配 → 拒绝启动。
 
 详见第 6 节与 `docs/01-rule-governance.md`。
 
@@ -663,7 +663,7 @@ write(manifest, results, events)
   - `CapabilityRegistry.register(capability)` / `get(name)` / `catalog()`；
   - `ArtifactStore.put(key, value, step_id, port)` / `get(key)` / `refs()`；
   - `EventLogger.log(event, **fields)`。
-- **依赖**：标准库、numpy。
+- **依赖**：标准库、NumPy。
 - **调用关系**：M3 校验能力；M4 执行/存储；M17 读取。
 - **替换点**：对象存储（S3）、MLflow、OpenTelemetry。
 - **失败模式**：重复注册、未知能力、产物缺失 → 明确异常。
@@ -687,10 +687,10 @@ spectral_flatness
 line_noise_ratio
 ```
 
-组合成三模态原始分，softmax 温度 3.0；用户 hint 加 0.18。  
+组合成三模态原始分，`softmax` 温度 3.0；用户提示加 0.18。\
 `confidence = max(p)`，`margin = p1 - p2`；`confidence < 0.62` 或 `margin < 0.12` → `needs_confirmation`。
 
-**为什么不直接取最大分**：低置信度/证据冲突必须暴露给用户或上层 agent，不能“猜一个”继续跑。
+**为什么不直接取最大分**：低置信度/证据冲突必须暴露给用户或上层智能体，不能“猜一个”继续跑。
 
 ### 5.2 方法选择优先级
 
@@ -700,7 +700,7 @@ line_noise_ratio
 2. **用户显式约束**（`request.constraints`，如 `abort_on_ambiguous`）；
 3. **规则优先级**：`evidence_level` > `specificity` > `priority` > `created_at`（见 6.6）；
 4. **模板默认值**；
-5. **兜底**（generic explore）。
+5. **兜底**（常规探索）。
 
 规则只能“建议/要求/禁止/改参数”，不能“替换整个计划”。
 
@@ -709,13 +709,13 @@ line_noise_ratio
 | 意图 | 模板 | 主要步骤 |
 |---|---|---|
 | `eeg.resting_power` | `eeg_resting_power` | QC → 带通 → 陷波 → 参考 → ICA → Welch → PSD/地形图 |
-| `eeg.motor_imagery` | `eeg_motor_imagery` | 预处理 → Welch/PSD → 事件分段 → 频域+时域特征 → PCA 可视化 → LogReg CV → MLP CV → 置换检验 → 混淆/重要性 |
+| `eeg.motor_imagery` | `eeg_motor_imagery` | 预处理 → Welch/PSD → 事件分段 → 频域+时域特征 → PCA 可视化 → 逻辑回归交叉验证 → 多层感知机交叉验证 → 置换检验 → 混淆/重要性 |
 | `eeg.connectivity` | `eeg_connectivity` | 预处理 → 固定窗 → wPLI → 连接图 |
-| `eeg.causal` | `eeg_causal` | 预处理 → 固定窗 → Granger → 因果图 |
+| `eeg.causal` | `eeg_causal` | 预处理 → 固定窗 → 格兰杰 → 因果图 |
 | `eeg.erp` | `eeg_erp` | 预处理 → 事件分段 → ERP 差异波 → 置换检验 |
 | `eeg.time_frequency` | `eeg_time_frequency` | 预处理 → 事件分段 → ERSP → 时频图 |
 | `emg.fatigue` | `emg_fatigue` | QC → 带通 → 陷波 → 逐窗 RMS/中值频率 → 趋势检验 → 疲劳图 |
-| `emg.activation` | `emg_activation` | QC → 带通 → 陷波 → Hilbert 包络 → 波形 |
+| `emg.activation` | `emg_activation` | QC → 带通 → 陷波 → 希尔伯特包络 → 波形 |
 | `emg.gesture` | `emg_gesture` | 预处理 → 事件分段 → 特征 → SVM CV → 混淆矩阵 |
 | `ecg.hrv` | `ecg_hrv` | QC → 带通 → 陷波 → R 峰/RR → HRV → 描述统计 → HRV 图 |
 | `ecg.arrhythmia` | `ecg_arrhythmia` | 预处理 → HRV + 形态 → 合并 → RF CV |
@@ -729,13 +729,13 @@ line_noise_ratio
 | 数据接入/校验 | 没有统一 `Signal` 就无法做模态识别；维度/单位错误会污染全部下游 | 最前，M0 |
 | 质量评估 QC | 工频/平线/饱和/坏道决定滤波与伪迹策略；也是规则条件来源 | 预处理之前，第一条流的第一步 |
 | 伪迹去除 | EEG 眼电/肌电、EMG 心电、ECG 运动伪迹会主导特征与因果 | 滤波/参考之后，分段之前 |
-| 分段 epoch | 事件相关、连接、时频、监督学习都需要样本维度 | 伪迹之后，特征/时频/因果之前 |
+| 分段 | 事件相关、连接、时频、监督学习都需要样本维度 | 伪迹之后，特征/时频/因果之前 |
 | 特征提取 | 把波形转为可统计/可学习表示；也是可解释性来源 | 分段之后 |
 | 统计检验 | 只报分类精度/连接值不足以支持结论；必须给 p、效应量、多重比较 | 模型/连接/因果/疲劳之后，报告之前 |
 | 可视化 | 审阅波形、PSD、地形、连接、混淆矩阵是发现错误的最快方式 | 各分支末端，报告之前 |
 | 报告/溯源 | 方法、参数、规则版本、环境必须随结果保存，否则不可复现 | 最后 |
 | 产物/事件日志 | 失败定位、缓存、审计、复现 | 横切 |
-| 安全/免责声明 | ECG/EEG 自动结果可能被误读为诊断 | 报告与 skill 边界 |
+| 安全/免责声明 | ECG/EEG 自动结果可能被误读为诊断 | 报告与技能边界 |
 
 ### 5.5 真实数据与合规流程
 
@@ -744,18 +744,18 @@ line_noise_ratio
 - **M0**：BIDS/EDF/EDF+/BDF/WFDB 读写；通道类型/单位/采样率/事件映射到 `SignalRecord`/`LoadedDataset`；
 - **M5**：坏道插值、REST、CSD；
 - **M7**：ASR、ICLabel 风格成分分类；
-- **M9/M10**：FOOOF、微状态、有向连接、图指标、EMG onset/MVC/HD-EMG、ECG P/QRS/T 边界、ERP 成分；
+- **M9/M10**：FOOOF、微状态、有向连接、图指标、肌电激活起点/MVC/HD-EMG、ECG P/QRS/T 边界、ERP 成分；
 - **M12**：PCMCI/DYNOTEARS-lite；
-- **M13**：CSP/FBCSP/Riemannian、嵌套 CV、Brier/ECE 校准、外部验证；
+- **M13**：CSP/FBCSP/黎曼几何、嵌套 CV、Brier/ECE 校准、外部验证；
 - **M14**：原始波形 1D CNN、数据增强、CORAL 域适应、掩码自监督；
-- **M15**：cluster permutation、连接矩阵显著性；
+- **M15**：簇置换检验、连接矩阵显著性；
 - **M16**：校准曲线；
 - **M17**：COBIDAS/TRIPOD 清单、可解释性/校准/AAMI 章节。
 
 模板接入：`eeg.sleep → sleep.stage`、`eeg.seizure → seizure.detect`、`eeg.source → source.locate`、
 `eeg.microstates → feature.microstates`、`eeg.spectral_parameterization → feature.fooof`、
 `emg.activation → feature.emg_onset`、`ecg.morphology → feature.ecg_delineation`。
-未进入 demo 的能力仍可通过 `biosig catalog` 查看并作为独立步骤调用。详见
+未进入演示流程的能力仍可通过 `biosig catalog` 查看并作为独立步骤调用。详见
 `docs/05-real-data-and-compliance.md`。
 
 ---
@@ -838,11 +838,11 @@ checksum: sha256:...
 created_at: "2026-12-14T00:00:00+00:00"
 ```
 
-### 6.2 允许的 effect 白名单
+### 6.2 允许的规则动作
 
-| effect | 语义 | 示例 |
+| 规则动作 | 语义 | 示例 |
 |---|---|---|
-| `prefer_capability` | 在某个 stage 优先某能力 | 低通道 EEG 优先 `artifact.regression` |
+| `prefer_capability` | 在某个阶段优先某能力 | 低通道 EEG 优先 `artifact.regression` |
 | `avoid_capability` | 回避某能力 | 低通道 EEG 回避 `artifact.ica` |
 | `set_param` | 修改某能力参数 | HRV `remove_ectopic=true` |
 | `require_step` | 要求计划包含某能力 | EEG 高工频要求 `filter.notch` |
@@ -868,23 +868,23 @@ draft
                                 └─ retire (到期/替代)
 ```
 
-### 6.4 校验（validate）
+### 6.4 校验
 
 校验项：
 
 1. `rule_id` 格式、状态、风险、证据等级合法；
 2. `scope.modalities` 非空；`when`/`then` 非空；
 3. 条件 DSL 合法（键、类型、正则）；
-4. effect 在白名单；受保护能力不能被 `avoid/forbid`；
-5. 引用的 capability 必须已注册；
-6. `route_hint` 的 intent 必须存在；
+4. 规则动作在白名单；受保护能力不能被 `avoid/forbid`；
+5. 引用的能力必须已注册；
+6. `route_hint` 的意图必须存在；
 7. `supersedes` 目标存在且同 `rule_id`；
-8. 非 draft 规则 checksum 必须匹配；
+8. 非草稿规则的校验和必须匹配；
 9. 同一 `rule_id` 已存在时，必须显式 `supersedes`。
 
 任何失败 → `proposal.status=rejected`，写审计，不创建版本。
 
-### 6.5 评估（evaluate）
+### 6.5 评估
 
 规则级回归用例（`rules/benchmarks/cases.json`）：
 
@@ -913,23 +913,23 @@ draft
 
 评估过程：
 
-1. 对每个 case 分别用 active ruleset 与 candidate ruleset 跑 `RuleEngine.evaluate`；
-2. 检查 expected effects 是否出现；
+1. 对每个用例分别用当前和候选规则集执行 `RuleEngine.evaluate`。
+2. 检查预期动作是否出现；
 3. 统计 `routing_accuracy`、`baseline_accuracy`、`unexpected_effects`、`safety_violations`；
 4. 通过条件：`safety_violations == 0`，`accuracy >= baseline`，`accuracy >= 0.8`；
-5. 结果写入 proposal.evaluation，并可在报告中审阅。
+5. 结果写入 `proposal.evaluation`，可在报告中复核。
 
-> 这是“规则级”评估，不等同于完整管线指标评估。生产环境还应增加端到端 benchmark（同数据同 CV 比较新旧规则集的模型指标、统计功效、运行时间）。
+> 这是“规则级”评估，不等同于完整管线指标评估。生产环境还应增加端到端基准测试（同数据同 CV 比较新旧规则集的模型指标、统计功效、运行时间）。
 
 ### 6.6 冲突处理
 
 冲突定义（同一 `(effect_kind, target)`）：
 
-- `prefer A` vs `avoid A`；
-- `require A` vs `forbid A`；
-- `set_param target.key = v1` vs `v2`；
-- `route_hint I1` vs `I2`；
-- `set_threshold name = v1` vs `v2`。
+- `prefer A` 与 `avoid A`；
+- `require A` 与 `forbid A`；
+- `set_param target.key = v1` 与 `v2`；
+- `route_hint I1` 与 `I2`；
+- `set_threshold name = v1` 与 `v2`。
 
 优先级（从高到低）：
 
@@ -944,22 +944,22 @@ draft
 
 | 情况 | 处理 | 记录 |
 |---|---|---|
-| 高优先级 vs 低优先级矛盾 | 应用高优先级，低优先级记 `skipped: superseded` | trace |
-| 同优先级矛盾 | **两者都不应用**，该 key 加入 blocked，保留基础行为 | `conflicts/*.json` + trace |
-| 兼容重复（同值/不同 key） | 合并 | trace |
-| 冲突导致计划可能不完整 | `needs_review=True`，报告/日志显式提示 | plan warnings |
+| 高优先级与低优先级矛盾 | 应用高优先级，低优先级记 `skipped: superseded` | 执行记录 |
+| 同优先级矛盾 | **两者都不应用**，将该键列入阻止清单，保留基础行为 | `conflicts/*.json` + 执行记录 |
+| 兼容重复（同值/不同键） | 合并 | 执行记录 |
+| 冲突导致计划可能不完整 | `needs_review=True`，报告/日志显式提示 | 计划警告 |
 
 关键点：**不会“最后写入者赢”**。同优先级冲突必须人工裁决，避免规则库静默漂移。
 
 ### 6.7 激活、灰度与回滚
 
-- **shadow**：规则被评估并记录 `shadow_trace`，但不影响计划；用于观察“如果生效会怎样”。
-- **canary**：按 `sha256(run_id + salt) % 100 < percent` 决定该 run 是否应用；默认 10%。
-- **active**：全部 run 应用；`percent=100`。
-- **rollback**：把 `active.json` 指针指回历史版本，不删除新版本；审计记录。
-- **CAS**：`activate_version(expected_current=...)` 使用 `active.json` 当前版本做 compare-and-swap；并发写者会失败，不会覆盖。
+- **影子模式**：规则被评估并记录 `shadow_trace`，但不影响计划；用于观察“如果生效会怎样”。
+- **灰度发布**：按 `sha256(run_id + salt) % 100 < percent` 决定该运行是否应用；默认 10%。
+- **生效**：全部运行应用；`percent=100`。
+- **回滚**：把 `active.json` 指针指回历史版本，不删除新版本；审计记录。
+- **CAS**：`activate_version(expected_current=...)` 使用 `active.json` 当前版本做比较并交换；并发写者会失败，不会覆盖。
 - **原子写**：临时文件 + `os.replace`；文件锁 `.lock`；版本目录不可变。
-- **hash 校验**：`load_active()` 重新计算规则 hash；与 `active.json` 不一致则拒绝启动。
+- **哈希校验**：`load_active()` 重新计算规则哈希值；与 `active.json` 不一致则拒绝启动。
 
 ### 6.8 审计
 
@@ -982,14 +982,14 @@ draft
 
 | 攻击/误用 | 拦截点 |
 |---|---|
-| 规则直接给出完整 pipeline | effect 白名单没有 `replace_pipeline`/`direct_plan` |
-| 规则要求跳过选择器 | 没有 `skip_selector` effect；`AnalysisPlan` 只在 `MethodSelector.select` 构造 |
+| 规则直接给出完整处理流程 | 规则不支持 `replace_pipeline`/`direct_plan` |
+| 规则要求跳过选择器 | 没有 `skip_selector` 规则动作；`AnalysisPlan` 只在 `MethodSelector.select` 构造 |
 | 规则删除 QC | `qc.signal_quality` 受保护；`PlanBuilder` 再次校验 |
 | 规则写 Python/文件 | `set_code`/`write_file` 被拒绝；规则只存 YAML/JSON |
-| 规则静默改已有流程 | 任何规则变更都走 proposal → version；运行 pin hash；审计 |
+| 规则悄然改变流程 | 每次变更都要提交提案并生成新版本。运行时固定版本摘要，记录变更过程 |
 | 规则同优先级覆盖 | 同优先级冲突两者都不生效 + 冲突记录 |
 | 规则绕过审批 | `activate` 要求 `approved`（低风险自动激活需显式策略开启） |
-| 规则污染其他模态 | 规则按 per-signal `SelectionContext` 评估；参数合并用 `current_effects` |
+| 规则污染其他模态 | 规则按按信号 `SelectionContext` 评估；参数合并用 `current_effects` |
 
 ### 6.10 自更新示例（本仓库实际执行过）
 
@@ -1016,7 +1016,7 @@ python -m biosig rules promote --stage active --approver reviewer-a
 python -m biosig rules verify-audit
 ```
 
-结果：规则库当前 `active.json` 指向 `2026.12.14.2`，包含 `R-EEG-MI-SVM-001`；演示数据只有 8 通道，因此该规则不影响 8 通道 demo，但 32 通道测试用例会选中 `svm`。
+结果：规则库当前 `active.json` 指向 `2026.12.14.2`，包含 `R-EEG-MI-SVM-001`；演示数据只有 8 通道，因此该规则不影响 8 通道演示流程，但 32 通道测试用例会选中 `svm`。
 
 ---
 
@@ -1042,7 +1042,7 @@ python -m biosig rules verify-audit
 
 数据是用 `biosig.demo.generate_demo_dataset()` 生成的合成数据：
 
-- EEG：8 通道，250 Hz，120 s，40 个 left/right 事件，含 alpha/mu、对侧 ERD、眼眨、50 Hz 工频；
+- EEG：8 通道，250 Hz，120 s，40 个左右手事件（`left`、`right`），含 α 和 μ 节律、对侧 ERD、眼眨、50 Hz 工频；
 - EMG：2 通道，1000 Hz，60 s，中值频率 120→60 Hz、RMS 上升；
 - ECG：1 通道，500 Hz，120 s，RR 受 0.10 Hz 与 0.25 Hz 调制，133 个心搏。
 
@@ -1096,7 +1096,7 @@ biosig.cli.main(["demo", ...])
 
 ### 7.3 计划片段
 
-| step_id | capability | 输入 | 关键参数 | 为什么 |
+| 步骤编号 `step_id` | 能力 | 输入 | 关键参数 | 为什么 |
 |---|---|---|---|---|
 | `..._qc_signal_quality_01` | `qc.signal_quality` | `source:eeg01` | `line_freq=50` | 所有模态先做质量评估 |
 | `..._filter_bandpass_02` | `filter.bandpass` | `01.signal` | `0.5–45 Hz` | 保留脑电主频段 |
@@ -1120,19 +1120,19 @@ biosig.cli.main(["demo", ...])
 |---|---|
 | 识别 | EEG / EMG / ECG 全部正确 |
 | 计划步骤 | 42 |
-| 运行状态 | success |
+| 运行状态 | 成功 |
 | 识别置信度 | EEG 0.746 / EMG 0.820 / ECG 0.768 |
-| EEG 分段 | 40 epochs（0 dropped） |
+| EEG 分段 | 共 40 段，剔除 0 段 |
 | EEG 特征 | 176 维（80 频域 + 96 时域） |
-| 分类 LogReg | accuracy = 1.00（合成数据，仅验证链路） |
-| CSP | accuracy = 0.95（每折内拟合） |
-| 原始波形 1D CNN | accuracy = 0.65（小样本基线） |
-| 神经网络 MLP | accuracy = 0.975 |
-| FOOOF | exponent ≈ 1.02；5 个峰值 |
+| 分类逻辑回归 | 准确率 = 1.00（合成数据，仅验证链路） |
+| CSP | 准确率 = 0.95（每折内拟合） |
+| 原始波形 1D CNN | 准确率 = 0.65（小样本基线） |
+| 神经网络 MLP | 准确率 = 0.975 |
+| FOOOF | 指数 ≈ 1.02；5 个峰值 |
 | 概率校准 | Brier = 0.007；ECE = 0.045 |
 | 置换检验 | 176 个特征，最小 p=0.002，最小 FDR q=0.016 |
 | wPLI 平均强度 | 0.176 |
-| Granger | max F=8.00，min p=0.0011（C3/C4，2 s 窗，5 阶） |
+| 格兰杰 | 最大 F=8.00，最小 p=0.0011（C3/C4，2 s 窗，5 阶） |
 | EMG 中值频率斜率 | −0.999 Hz/s（R²=0.999） |
 | EMG 趋势检验 | p=0.002 |
 | ECG 心搏 | 133，平均心率 66.8 bpm |
@@ -1143,10 +1143,10 @@ biosig.cli.main(["demo", ...])
 
 ### 7.5 失败/降级示例
 
-- **ICA 不收敛**：`artifact.ica` 抛 `SkipStep`；由于它是 `signal→signal` 单端口，编排器把输入信号透传为该步输出，`StepRecord.status="skipped"`，下游继续；manifest notes 记录原因。
-- **无事件但意图要求分类**：`epoch.events` 抛 `SkipStep`；下游 `feature.*` / `ml` 依赖缺失 → 对应步骤 failed 或 skipped；计划仍保留 `qc`/`psd` 分支；报告说明“监督分支未执行”。
+- **ICA 不收敛**：`artifact.ica` 抛 `SkipStep`；由于它是 `signal→signal` 单端口，编排器把输入信号透传为该步输出，`StepRecord.status="skipped"`，下游继续；运行清单说明记录原因。
+- **无事件但意图要求分类**：`epoch.events` 抛 `SkipStep`；下游 `feature.*` / `ml` 依赖缺失 → 对应步骤失败或已跳过；计划仍保留 `qc`/`psd` 分支；报告说明“监督分支未执行”。
 - **规则同优先级冲突**：`RuleEngine` 两都不应用，`needs_review=True`，写 `rules/conflicts/*.json`；计划仍由基础模板生成。
-- **规则 hash 被篡改**：`RuleStore.load_active()` 抛 `RuleStoreError`，拒绝用被改规则运行。
+- **规则哈希值被篡改**：`RuleStore.load_active()` 抛 `RuleStoreError`，拒绝用被改规则运行。
 
 ---
 
@@ -1194,7 +1194,7 @@ class MyFeature(BaseCapability):
 
 ### 8.4 接入真实设备格式
 
-在 `ingest.py` 增加 reader，返回 `Signal`：
+在 `ingest.py` 增加读取器，返回 `Signal`：
 
 ```python
 def _load_edf(path, record):
@@ -1214,11 +1214,11 @@ def _load_edf(path, record):
 |---|---|---|
 | 覆盖全部指定模块 | M1-M4、M5-M14、M18 | 第 1 节表；能力可通过 `biosig catalog` 查询 |
 | 覆盖补充项 | QC、伪迹、分段、特征、统计、可视化、报告、接入 | 第 1/5 节；`qc/artifact/epoch/feature/stats/viz/report` |
-| 每个模块输入输出无歧义 | 第 3/4 节 + JSON Schema + 代码 dataclass | `schemas/*.json`、`contracts.py` |
+| 每个模块输入输出无歧义 | 第 3/4 节 + JSON Schema + 代码数据类 | `schemas/*.json`、`contracts.py` |
 | 一次示例看出完整调用路径 | 第 7 节 + `runs/demo/manifest.json` | 42 步实际运行、指标、图、报告 |
 | 自更新规则写入/生效清楚 | 第 6 节 + `docs/01-rule-governance.md` | 提案/校验/评估/审批/影子/灰度/回滚/审计 |
 | 规则不能绕过选择器 | 6.9 + 测试 | `test_bypass_effect_is_rejected` 等 |
-| 规则不能无记录改流程 | 版本目录不可变 + audit + pin hash | `test_version_activation_rollback_and_audit` |
+| 规则不能无记录改流程 | 版本目录不可变 + 审计记录 + 固定哈希值 | `test_version_activation_rollback_and_audit` |
 | 可单独替换模块 | 注册表 + 端口契约 | 第 8 节；`registry.py` |
 | 可运行 | `python -m biosig demo` 预览，确认后传入 `--confirm-plan` | 核对输出目录和运行清单 |
 
@@ -1227,13 +1227,13 @@ def _load_edf(path, record):
 ## 10. 风险、限制与后续工作
 
 1. **真实数据性能**：合成数据的高准确率不能外推；真实 EEG 需要受试者分组 CV、伪迹标签、跨设备校准。
-2. **因果假设**：Granger 依赖平稳/线性 VAR；转移熵对分箱敏感；不能把预测性因果当物理因果。
+2. **因果假设**：格兰杰依赖平稳/线性 VAR；转移熵对分箱敏感；不能把预测性因果当物理因果。
 3. **HRV 边界**：房颤/频发早搏时 RR 校正可能失效；需要节律审查与医生复核。
 4. **ICA 边界**：低通道、秩亏、非平稳伪迹效果有限；生产可换 ICLabel/ASR。
-5. **DL 参考实现**：sklearn MLP 只是基线；torch/braindecode 适配器需按同一端口实现，并保持 CV 契约。
-6. **规则评估**：当前 benchmark 是规则级，不是完整管线统计功效评估；上线前应增加端到端 A/B。
+5. **DL 参考实现**：scikit-learn MLP 只是基线；PyTorch/Braindecode 适配器需按同一端口实现，并保持 CV 契约。
+6. **规则评估**：当前基准测试是规则级，不是完整管线统计功效评估；上线前应增加端到端 A/B。
 7. **安全**：报告强制免责声明；ECG 不输出诊断结论；涉及患者数据时需伦理/隐私审查。
-8. **可扩展格式**：EDF/BDF/CNT/WFDB 通过 reader 适配器接入；当前只内置 npz/npy/csv。
+8. **扩展格式**。已支持的记录格式和配套文件见[数据读取说明](05-real-data-and-compliance.md)。其他格式需适配相同的信号接口。
 
 ---
 
@@ -1248,7 +1248,7 @@ def _load_edf(path, record):
 | `biosig/identification.py` | 模态识别 |
 | `biosig/intents.py` | 意图目录/解析 |
 | `biosig/planner.py` | 模板/选择器/DAG 校验 |
-| `biosig/orchestrator.py` | 执行/失败处理/manifest |
+| `biosig/orchestrator.py` | 执行/失败处理/运行清单 |
 | `biosig/rules/store.py` | 版本化规则库/锁/审计 |
 | `biosig/rules/engine.py` | 规则评估/冲突/灰度 |
 | `biosig/rules/governance.py` | 提案/校验/评估/审批/激活 |

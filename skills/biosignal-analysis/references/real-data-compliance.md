@@ -32,4 +32,4 @@ from biosig.formats import write_edf, write_bdf, write_wfdb, write_bids
 
 ## 可选依赖
 
-MNE、torch、braindecode、wfdb、fooof 和 networkx 为可选适配器。完整说明和适用边界见仓库中的 `docs/05-real-data-and-compliance.md`。
+MNE、PyTorch、Braindecode、wfdb、fooof 和 networkx 为可选适配器。完整说明和适用边界见仓库中的 `docs/05-real-data-and-compliance.md`。

@@ -11,28 +11,28 @@
 | 能力 | 操作与主要限制 | 专项参数 |
 | --- | --- | --- |
 | `fnirs.tddr` | 时间导数分布修复，需要连续有效片段 | 无 |
-| `fnirs.wavelet` | 小波校正，最低片段长度取决于分解层数 | levels, iqr |
-| `fnirs.spline` | 样条校正 | threshold |
-| `fnirs.short` | 短通道回归，无法唯一匹配同类型参照时需指定映射 | mapping |
-| `fnirs.physio` | 生理回归，需要记录的 physio 参照 | regressors |
-| `fnirs.block` | 事件分块平均，核对刺激前后窗 | conditions, baseline, response |
-| `fnirs.glm` | 任务一般线性模型，推断默认关闭 | conditions, contrasts, inference, hac_lags, hrf_duration |
-| `fnirs.roi` | ROI 均值与时间序列，区域内部通道类型须一致 | regions |
-| `fnirs.laterality` | 同类型、无重叠左右区域的全程 RMS 侧化 | regions, left, right |
-| `fnirs.registration` | 探头空间配准，至少三对非共线三维标志点 | landmarks, target_mm, frame |
-| `fnirs.activation` | 指定条件下刺激前后响应的空间分布 | condition, baseline, response |
-| `fnirs.reconstruction` | ΔOD 三维重建，需要与通道对应的灵敏度矩阵及体素坐标 | sensitivity, voxels_mm, regularization |
-| `fnirs.alff` | 低频振幅，需要足够的低频周期 | interval, band |
-| `fnirs.psd` | 功率谱密度，频带受奈奎斯特频率约束 | interval, band |
-| `fnirs.connectivity` | 同组分或同波长通道的 Pearson 相关矩阵 | interval, band |
-| `fnirs.coherence` | 频带平均幅值平方相干矩阵 | interval, band |
-| `fnirs.dynamic` | 滑窗连接，至少两个完整窗口，不自动增加静态连接 | interval, band, window_s, step_s |
-| `fnirs.graph` | 绝对相关阈值无向图，输出度、聚类系数和密度 | interval, band, threshold |
-| `fnirs.compare` | 两水平独立或配对比较，推断默认关闭 | field, levels, paired, metric, inference |
-| `fnirs.synchrony` | 不同被试的两条同步光学记录，比较同名通道 | lag_s |
-| `fnirs.multimodal` | 同一被试的一条 EEG 和一条 fNIRS，计算分窗 EEG 均方根与光学信号均值的相关 | lag_s, eeg_channels |
-| `fnirs.classify` | 逻辑回归，按被试留一验证，每类至少两人 | metric |
-| `fnirs.regress` | 岭回归，按被试留一验证，数值目标需有变异 | metric |
+| `fnirs.wavelet` | 小波校正，最低片段长度取决于分解层数 | `levels`、`iqr` |
+| `fnirs.spline` | 样条校正 | `threshold` |
+| `fnirs.short` | 短通道回归，无法唯一匹配同类型参照时需指定映射 | `mapping` |
+| `fnirs.physio` | 生理回归，需要当前记录的生理参照信号 `physio` | `regressors` |
+| `fnirs.block` | 事件分块平均，核对刺激前后窗 | `conditions`、`baseline`、`response` |
+| `fnirs.glm` | 任务一般线性模型，推断默认关闭 | `conditions`、`contrasts`、`inference`、`hac_lags`、`hrf_duration` |
+| `fnirs.roi` | ROI 均值与时间序列，区域内部通道类型须一致 | `regions` |
+| `fnirs.laterality` | 同类型、无重叠左右区域的全程 RMS 侧化 | `regions`、`left`、`right` |
+| `fnirs.registration` | 探头空间配准，至少三对非共线三维标志点 | `landmarks`、`target_mm`、`frame` |
+| `fnirs.activation` | 指定条件下刺激前后响应的空间分布 | `condition`、`baseline`、`response` |
+| `fnirs.reconstruction` | ΔOD 三维重建，需要与通道对应的灵敏度矩阵及体素坐标 | `sensitivity`、`voxels_mm`、`regularization` |
+| `fnirs.alff` | 低频振幅，需要足够的低频周期 | `interval`、`band` |
+| `fnirs.psd` | 功率谱密度，频带受奈奎斯特频率约束 | `interval`、`band` |
+| `fnirs.connectivity` | 同组分或同波长通道的 Pearson 相关矩阵 | `interval`、`band` |
+| `fnirs.coherence` | 频带平均幅值平方相干矩阵 | `interval`、`band` |
+| `fnirs.dynamic` | 滑窗连接，至少两个完整窗口，不自动增加静态连接 | `interval`、`band`、`window_s`、`step_s` |
+| `fnirs.graph` | 绝对相关阈值无向图，输出度、聚类系数和密度 | `interval`、`band`、`threshold` |
+| `fnirs.compare` | 两水平独立或配对比较，推断默认关闭 | `field`、`levels`、`paired`、`metric`、`inference` |
+| `fnirs.synchrony` | 不同被试的两条同步光学记录，比较同名通道 | `lag_s` |
+| `fnirs.multimodal` | 同一被试的一条 EEG 和一条 fNIRS，计算分窗 EEG 均方根与光学信号均值的相关 | `lag_s`、`eeg_channels` |
+| `fnirs.classify` | 逻辑回归，按被试留一验证，每类至少两人 | `metric` |
+| `fnirs.regress` | 岭回归，按被试留一验证，数值目标需有变异 | `metric` |
 
 ## 文件字段
 
@@ -92,7 +92,7 @@ MBLL 采用 [Scott Prahl 汇编的水中血红蛋白摩尔消光系数](https://
 | `wavelet` | 正交 Haar 小波，`levels` 默认 3，可取 1–10。每层细节系数超出四分位区间两端各 `iqr` 倍四分位距时归零，默认 1.5，反变换恢复长度 | 每段至少 16 点，且最高层至少 4 个细节系数。末端用镜像延展。属于 Haar 实现，不等同其他软件的默认小波算法 |
 | `spline` | 对相邻差分做稳健跳变检测，`threshold` 默认为 6 倍稳健尺度。用两侧各两个有效点做自然三次样条插值 | 每段至少 16 点。仅修复有足够边界支撑的局部区域，不跨缺口、不在边缘外推。持续台阶可能残留 |
 | `short` | 对每个目标做含截距的最小二乘回归，减去中心化短通道的拟合贡献，保留共同有效点的目标均值。可用 `mapping` 指明目标与参考 | 参照必须标记 `short: true`，与目标同组分或同波长。没有映射时须有唯一匹配。距离均已知时还要求参照更短。多个可选参照时请根据空间对应关系明确指定 |
-| `physio` | `regressors` 指定 `["heart_rate"]`、`["respiration"]` 或两者，联合估计线性贡献 | 每条记录自己的 `metadata.physio` 须给出 `sfreq`、`time_origin_s` 和同名的等长数值数组。缺失点可用 null。时间起点按秒与光学记录核对，光学记录无绝对起点时按相对零点。须先人工核实两设备已同步，程序不估计时延或重采样 |
+| `physio` | `regressors` 指定 `["heart_rate"]`、`["respiration"]` 或两者，联合估计线性贡献 | 每条记录自己的 `metadata.physio` 须给出 `sfreq`、`time_origin_s` 和同名的等长数值数组。缺失点可用 `null`。时间起点按秒与光学记录核对，光学记录无绝对起点时按相对零点。须先人工核实两设备已同步，程序不估计时延或重采样 |
 
 两种回归均要求共同有效样本至少 12 个，且不少于目标有效样本的 80%。参照不能为常数，标准化设计矩阵条件数须不超过 10⁶。仅在共同有效位置交付校正值，原始缺口保留。校正结果单独保存，报告显示共同有效区间上的标准差及处理前后波形示例。原本满足 HbT = HbO + HbR 的同源探组在校正分量后按输出分量同步更新总量。只校正 HbT 时不可再与原分量直接比较。参照不满足要求时不改用全局均值。回归或运动校正可能同时削弱真实响应，需结合任务时序复核。
 
@@ -194,7 +194,7 @@ MBLL 采用 [Scott Prahl 汇编的水中血红蛋白摩尔消光系数](https://
 
 - `"synchrony": {"lag_s": 0}` 按输入顺序比较 A 与 B 各通道窗内均值。
 - `"multimodal": {"eeg_channels": ["C3"], "lag_s": 0}` 以 EEG 为 A、fNIRS 为 B。对所选 EEG 通道的窗内 RMS 和光学通道的窗内均值逐对计算 Pearson 相关。省略 `eeg_channels` 时使用全体 EEG 通道。
-- `lag_s` 默认 0，正值将 A(t) 与 B(t + lag_s) 配对。只使用共同时间段内互不重叠的完整时间窗。窗长取 1 秒和两路采样间隔中的最大值。有缺失或无样本的窗不参与该对相关，至少需要 10 个有效窗且两路均有变异。共同刺激、运动或系统性生理因素均可能产生相关，结果不支持因果结论。
+- `lag_s` 默认 0，正值将 A(t) 与 `B(t + lag_s)` 配对。只使用共同时间段内互不重叠的完整时间窗。窗长取 1 秒和两路采样间隔中的最大值。有缺失或无样本的窗不参与该对相关，至少需要 10 个有效窗且两路均有变异。共同刺激、运动或系统性生理因素均可能产生相关，结果不支持因果结论。
 
 ### 分类与回归
 

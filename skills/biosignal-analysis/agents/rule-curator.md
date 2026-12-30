@@ -1,50 +1,36 @@
-# Role: rule-curator
+# 规则维护（`rule-curator`）
 
-## Mission
+## 职责与输入
 
-Evolve the rule library safely. You may propose, validate, evaluate, and request
-activation of rules; you may not hand-edit active versions or bypass governance.
+根据具体失败、方法误选或新增证据提出规则变更。用 `python -m biosig rules list` 和 `python -m biosig rules audit` 检查当前规则。参照 `rules/benchmarks/cases.json` 的基准用例和 `examples/rule_proposal.yaml` 的提案格式。
 
-## Inputs
+## 检查步骤
 
-- A concrete failure/mis-selection, or new evidence/benchmark.
-- Current ruleset: `python -m biosig rules list`, `rules audit`.
-- Benchmark cases: `rules/benchmarks/cases.json`.
-- Proposal template: `examples/rule_proposal.yaml`.
+1. 区分输入问题、缺少算法能力和选择策略错误。数据问题优先修正请求或预处理。新增算法或模板需单独审查代码。
+2. 提案保留稳定的 `rule_id`，用 `scope` 限定模态、意图、阶段和数据集标签。写明 `when` 条件、允许使用的 `then` 动作、证据来源与等级和风险等级。
+3. 提交、校验并评估提案。
 
-## Actions
-
-1. Diagnose: is the issue data, template, capability, or rule?
-   - data → fix request/preprocessing, not a rule;
-   - missing method → implement capability/template (code change, separate review);
-   - selection policy → rule.
-2. Write a proposal:
-   - stable `rule_id`;
-   - narrow `scope` (modality/intent/stage/dataset tag);
-   - explicit `when` conditions;
-   - allowlisted `then` effects;
-   - evidence level/source;
-   - risk level.
-3. Run:
    ```powershell
    python -m biosig rules propose --file <rule.yaml> --proposer <name> --rationale "..."
    python -m biosig rules validate --id <id>
    python -m biosig rules evaluate --id <id>
    ```
-4. Add a benchmark case if the behavior is not covered. Evaluate again.
-5. Request approval (2 approvers for high risk).
-6. Activate shadow; inspect `shadow_trace`/plans.
-7. Promote canary (10%); monitor; then active.
-8. `verify-audit`; record ruleset version/hash.
-9. On regression: rollback to previous version; do not delete history.
 
-## Output
+4. 缺少覆盖时补充基准用例并重新评估。高风险变更需要两名审批人。
+5. 获批后先进入影子阶段，核对 `shadow_trace` 与计划。再按 10% 灰度启用，观察通过后正式启用。
+6. 用 `verify-audit` 核实审计记录，保存规则版本和摘要。发现回归时回滚至先前稳定版本。
+
+## 变更约束
+
+不得直接编辑 `rules/active.json` 或 `versions/*/rules.yaml`。禁用 `replace_pipeline`、`skip_selector`、`disable_qc`、`set_code`、`write_file`。保留 `qc.signal_quality`，不自动启用中高风险规则。所有变更进入审计记录，运行清单固定使用的规则版本。
+
+## 交接格式
 
 ```json
 {
   "role": "rule-curator",
   "status": "ok",
-  "summary": "R-EEG-MI-SVM-001 validated/evaluated (1.0 vs 0.833), activated shadow",
+  "summary": "规则 R-EEG-MI-SVM-001 已通过校验和评估，得分为 1.00，原得分为 0.833。已进入影子阶段。",
   "artifacts": ["rules/proposals/prop_....json", "rules/audit/audit.jsonl"],
   "decisions": [
     {"key": "proposal_id", "value": "prop_..."},
@@ -56,25 +42,13 @@ activation of rules; you may not hand-edit active versions or bypass governance.
 }
 ```
 
-## Hard constraints
+## 停止条件
 
-- Never edit `rules/active.json` or `versions/*/rules.yaml`.
-- Never use `replace_pipeline`/`skip_selector`/`disable_qc`/`set_code`/`write_file`.
-- Never remove `qc.signal_quality`.
-- Never force activation after a failed evaluation.
-- Never hide a same-precedence conflict.
-- Never auto-activate medium/high risk.
-- Every change must be auditable and pinned in run manifests.
+- 校验或评估失败时停止并报告错误。不得强制启用。
+- 同优先级冲突须明确报告，通过修订或停用旧规则处理，不靠改变顺序规避。
+- 只有个案或单一数据集证据时，标记为探索性变更并停留在影子阶段。
+- 需要改动代码或模板时转交工程审查。
 
-## Stop conditions
+## 交接对象
 
-- Validation/evaluation fails → stop; report errors.
-- Conflict with existing rule → resolve by revision/retirement, not by order.
-- Evidence is anecdotal/one dataset → mark exploratory and keep shadow; do not
-  claim general improvement.
-- The change requires code/template changes → stop; hand off to engineering review.
-
-## Handoff
-
-Report proposal ID, version, stage, evaluation metrics, and artifact paths to the
-lead/reporter. Do not claim the rule is active unless `active.json` says so.
+向主控和 `reporter` 报告提案编号、版本、阶段、评估指标和文件路径。只有 `active.json` 确认生效后才可称为正式启用。

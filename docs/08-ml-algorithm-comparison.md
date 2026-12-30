@@ -19,16 +19,16 @@
 
 | 算法 ID | 算法 | 分类 | 回归 | 实现 |
 |---|---|---:|---:|---|
-| `logreg` | Logistic Regression | ✓ | — | `LogisticRegression(max_iter=3000, class_weight="balanced")` |
-| `lda` | Linear Discriminant Analysis | ✓ | — | `LinearDiscriminantAnalysis()` |
-| `gnb` | Gaussian Naive Bayes | ✓ | — | `GaussianNB()` |
-| `knn` | K-Nearest Neighbors | ✓ | ✓ | `KNeighborsClassifier/Regressor(n_neighbors=5)` |
-| `svm` | Support Vector Machine | ✓ | ✓ | `SVC(rbf, probability=True)` / `SVR(rbf)` |
-| `dt` | Decision Tree | ✓ | ✓ | `DecisionTreeClassifier/Regressor` |
-| `rf` | Random Forest | ✓ | ✓ | 300 trees, `n_jobs=1` |
-| `et` | Extra Trees | ✓ | ✓ | 300 trees, `n_jobs=1` |
-| `gb` | Gradient Boosting | ✓ | ✓ | `GradientBoostingClassifier/Regressor` |
-| `ridge` | Ridge Regression | — | ✓ | `Ridge(alpha=1.0)` |
+| `logreg` | 逻辑回归 | ✓ | — | `LogisticRegression(max_iter=3000, class_weight="balanced")` |
+| `lda` | 线性判别分析 | ✓ | — | `LinearDiscriminantAnalysis()` |
+| `gnb` | 高斯朴素贝叶斯 | ✓ | — | `GaussianNB()` |
+| `knn` | K 近邻 | ✓ | ✓ | `KNeighborsClassifier/Regressor(n_neighbors=5)` |
+| `svm` | 支持向量机 | ✓ | ✓ | `SVC(rbf, probability=True)` / `SVR(rbf)` |
+| `dt` | 决策树 | ✓ | ✓ | `DecisionTreeClassifier/Regressor` |
+| `rf` | 随机森林 | ✓ | ✓ | 300 棵树, `n_jobs=1` |
+| `et` | 极端随机树 | ✓ | ✓ | 300 棵树, `n_jobs=1` |
+| `gb` | 梯度提升 | ✓ | ✓ | `GradientBoostingClassifier/Regressor` |
+| `ridge` | 岭回归 | — | ✓ | `Ridge(alpha=1.0)` |
 
 一次分类运行会尝试 9 个分类算法，`ridge` 在对比表中标为 `not_applicable`；一次回归运行会尝试 7 个回归算法，`logreg`/`lda`/`gnb` 标为 `not_applicable`。对比表始终列出全部 10 个算法，未支持当前任务者不会被静默省略。
 
@@ -51,31 +51,31 @@
 | 方案 ID | 步骤 |
 |---|---|
 | `median_impute` | 中位数填补 |
-| `median_impute+standardize` | 中位数填补 + StandardScaler |
-| `median_impute+standardize+pca` | 中位数填补 + StandardScaler + PCA（0.95 方差，CV 内拟合） |
+| `median_impute+standardize` | 中位数填补 + 标准化 |
+| `median_impute+standardize+pca` | 中位数填补 + 标准化 + PCA（0.95 方差，CV 内拟合） |
 
 选择流程：
 
-1. 外层使用任务对应的 CV（分类优先 GroupKFold，否则 StratifiedKFold；回归使用 KFold）。
+1. 外层使用任务对应的 CV（分类优先 `GroupKFold`，否则 `StratifiedKFold`；回归使用 `KFold`）。
 2. 每个外层训练折内部再用内层 CV 比较三个候选方案，按 `balanced_accuracy`（分类）或 `R²`（回归）选择该折方案。
 3. 外层测试折只用于产生折外预测，不参与预处理选择。
 4. 汇总各折选择，多数方案作为最终全量拟合方案；每折选择记录在 `preprocessing_by_fold`。
 5. 每个算法记录：`preprocessing`、`preprocessing_label`、`selection_score`、`metrics`、`status`、`error`。
 
-上游 `feature.*`/预处理模块仍由 planner 在 ML 之前执行；ML 不重复做信号级预处理。ML 内部的 PCA 在 CV 内拟合，不使用 `reduce.pca` 的全量拟合接口，以避免标签泄漏。
+上游 `feature.*`/预处理模块仍由规划器在 ML 之前执行；ML 不重复做信号级预处理。ML 内部的 PCA 在 CV 内拟合，不使用 `reduce.pca` 的全量拟合接口，以避免标签泄漏。
 
 ## 5. 输出与报告
 
 `ml.train_eval` 输出：
 
 - `model`：最佳算法的 `ModelResult`，包含最佳算法、最佳预处理、折外预测、指标、模型路径、任务判定、全部算法记录。
-- `features`：输入特征（cohort 模式为聚合后特征）。
+- `features`：输入特征（队列模式为聚合后特征）。
 - `figure`：全算法对比图，保存为 `figures/ml_algorithm_comparison.png` 和 `.svg`。
 
 对比图：
 
 - 左面板：算法主指标条形图（分类 `balanced_accuracy`，回归 `R²`），最佳算法高亮。
-- 右面板：全部 10 个算法的算法名、主指标、Accuracy/F1 或 MAE/RMSE、最优预处理、状态。
+- 右面板：全部 10 个算法的算法名、主指标、准确率/F1 或 MAE/RMSE、最优预处理、状态。
 - 图题、轴标签、单位、n 与选项均写入图与报告图注。
 
 报告中：
@@ -93,19 +93,19 @@
 |---|---|
 | `mode` | `compare`（默认）/`single` |
 | `task` | `auto`（默认）/`classification`/`regression` |
-| `model` | 单模型模式使用的算法；compare 下仅作为 `params` 记录，不限制候选集 |
+| `model` | 单模型模式使用的算法；比较模式下仅作为 `params` 记录，不限制候选集 |
 | `cv` | 外层折数；内层最多 3 折 |
 | `n_components` | PCA 候选的方差比例，默认 0.95 |
 | `random_state` | 切分与模型随机种子 |
-| `cohort`/`labels_path`/`label_column` | cohort 聚合模式 |
+| `cohort`/`labels_path`/`label_column` | 队列聚合模式 |
 
-planner 的默认运动想象/手势/心律失常/队列步骤均显式传 `mode="compare"`、`task="auto"`。规则仍可 `set_param` 修改 `model`，但 compare 模式不会因此只跑该模型。
+规划器的默认运动想象/手势/心律失常/队列步骤均显式传 `mode="compare"`、`task="auto"`。规则仍可 `set_param` 修改 `model`，但比较模式不会因此只跑该模型。
 
 ## 7. 限制与未实现
 
-- 对比算法是十个经典 sklearn 模型；没有 AutoML、贝叶斯优化或超参数网格自动搜索（除单模型 `nested_cv` 的旧路径）。
+- 对比算法是十个经典 scikit-learn 模型；没有 AutoML、贝叶斯优化或超参数网格自动搜索（除单模型 `nested_cv` 的旧路径）。
 - 预处理候选只有三种；没有在 ML 内重新执行信号级 `preprocess.*` 或 `feature.*`。
-- 回归外层仍是 KFold，不自动切换 GroupKFold；受试者分组回归需在上游或参数中另行处理。
+- 回归外层仍是 `KFold`，不自动切换 `GroupKFold`；受试者分组回归需在上游或参数中另行处理。
 - 某算法/某折失败时记录 `status="failed"` 和 `error`，不会静默跳过；全部算法失败才抛 `SkipStep`。
 - 对比图/表不改变统计推断；报告中的个体/整体统计由上游 `stats.*` 产生。
 

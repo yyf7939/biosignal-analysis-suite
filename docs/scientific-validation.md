@@ -1,6 +1,6 @@
-# 科学验证状态与局限性说明（Scientific Validation Status）
+# 科学验证状态与局限性说明
 
-本文档说明 BioSignal Analysis Suite `0.2.0` 的当前验证边界，严格区分 **链路跑通（Pipeline Execution）**、**参考值与契约一致（Reference & Contractual Consistency）** 以及 **外部/临床验证（External & Clinical Validation）**。
+本页记录 BioSignal Analysis Suite `0.2.0` 的验证范围，严格区分 **流程执行**、**参考值与契约一致** 以及 **外部/临床验证**。
 
 > **定位声明**：BioSignal Analysis Suite 是面向桌面研究与工程可复现编排的分析工具，**不构成医疗器械，不用于临床诊断**。所有 ECG、睡眠分期、发作检测及其他生理信号输出仅供科研与工程参考，不能替代合格临床医师判读。
 
@@ -10,7 +10,7 @@
 
 | 验证层级 | 当前状态 | 覆盖范围与依据 | 明确边界（未宣称项） |
 |---|---|---|---|
-| **1. 链路跑通（工程与端到端执行）** | **已具备本地验证路径** | 合成三模态端到端示例、Schema 契约测试、单元测试、源码树外 wheel 安装冒烟、仓库安全策略检查 | [GitHub Actions 构建与测试记录](https://github.com/yyf7939/biosignal-analysis-suite/actions) |
+| **1. 链路跑通（工程与端到端执行）** | **已具备本地验证路径** | 合成三模态端到端示例、数据结构约束测试、单元测试、在源码树外验证 wheel 包的安装和基本功能、仓库安全策略检查 | [GitHub Actions 构建与测试记录](https://github.com/yyf7939/biosignal-analysis-suite/actions) |
 | **2. 参考值与契约一致（数值方向、格式与溯源）** | **已核验核心基线** | 确定性合成信号物理/生理预期、PhysioNet EEGMMIDB 1.0.0 公开格式夹具读取、运行级 `provenance_sha256` 确定性、严格退出码与防泄露护栏 | 不等同于独立外部真实队列的统计效能或诊断准确率验证 |
 | **3. 外部与临床验证（基准与临床队列）** | **未完成 / 未宣称** | 仅提供 `ecg.aami_eval`、`ml.external_validate`、`report.compliance` 等接口 | **无 AAMI 标准数据库基准结果**、无多中心外部临床验证、无临床诊断有效性认证 |
 
@@ -40,13 +40,13 @@
 
 执行后会在 `docs/previews/three-modality/` 生成脱敏预览页面（[`index.html`](previews/three-modality/index.html)、[`eeg.html`](previews/three-modality/eeg.html)、[`emg.html`](previews/three-modality/emg.html)、[`ecg.html`](previews/three-modality/ecg.html)）及 `sources.json`（含对应桌面报告默认图件的来源步骤 `source_steps` 与源文件 SHA-256），由 `check` 子命令校验缺失引用、私有路径、原始信号后缀泄漏等安全条件。
 
-### 2.2 本地单元测试、Schema、Wheel 冒烟与策略检查
+### 2.2 本地单元测试、结构校验、wheel 包安装验证与策略检查
 
 当前工作树具备以下本地自动化检查入口（Windows PowerShell / Linux bash 均适用）：
 
 - **全部单元测试**：`python -m unittest discover -s tests -v`
-- **Schema 契约测试**：`python -m unittest tests.test_schema_contracts -v`
-- **源码树外 Wheel 冒烟**：`python tools/ci_wheel_smoke.py --workdir <outside-source-dir>`（在独立虚拟环境中安装 wheel，运行 `biosig plan` 与 `biosig run --require-complete`，验证规则库初始化幂等性、audit 哈希链、报告 CSS/SVG、Schema、`wheel:<digest>` 溯源标识以及同输入双次运行 `provenance_sha256` 一致性）
+- **数据结构约束测试**：`python -m unittest tests.test_schema_contracts -v`
+- **源码树外 wheel 包安装验证**：`python tools/ci_wheel_smoke.py --workdir <outside-source-dir>`（在独立虚拟环境中安装 wheel 包，运行 `biosig plan` 与 `biosig run --require-complete`，验证规则库初始化幂等性、审计记录哈希链、报告 CSS/SVG、结构校验、`wheel:<digest>` 溯源标识以及相同输入下两次运行的 `provenance_sha256` 一致性）
 - **仓库隐私与资产策略检查**：`python tools/check_repo_policy.py --mode candidate` / `--mode tracked`
 
 GitHub Actions 在 Windows 和 Linux 上分别使用 Python 3.11 和 3.13。详见 [CI 配置](../.github/workflows/ci.yml)。
@@ -59,11 +59,11 @@ GitHub Actions 在 Windows 和 Linux 上分别使用 Python 3.11 和 3.13。详�
 
 在 `examples/three_modality_examples.py` 中，各模态链路聚焦以下可核对的数值与指标输出（全部基于合成信号，用于检验算法链路与输出契约，而非临床性能基准）：
 
-- **EEG 静息态（`eeg01`）**：默认采用 **Welch PSD**（非 DPSS），计算各频带功率与 **alpha 频段 `[8, 13)` Hz** 功率（`alpha_mean_uv2`、`alpha_max_uv2`）及地形图/频谱图。若需多锥度谱估计，须通过 `metadata.eeg_optional.multitaper` 显式启用等权重 **DPSS**。
+- **EEG 静息态（`eeg01`）**：默认采用 **Welch PSD**（非 DPSS），计算各频带功率与 **α 频段 `[8, 13)` Hz** 功率（`alpha_mean_uv2`、`alpha_max_uv2`）及地形图/频谱图。若需多锥度谱估计，须通过 `metadata.eeg_optional.multitaper` 显式启用等权重 **DPSS**。
 - **EMG 肌肉疲劳（`emg01`）**：采用 1 s 窗、50% 重叠滑窗提取 RMS 与中值频率（MF），并由 `stats.trend` 评估中值频率随时间下降的线性斜率（`slope_hz_per_s`）与置换检验 `pvalue` / `rms_ratio`。
 - **ECG 心率变异性（`ecg01`）**：执行 R 峰检测、RR 间期异常值校正并计算时域与频域 HRV 指标（`mean_nn_ms`、`sdnn_ms`、`rmssd_ms`、`pnn50`、`lf_hf_ratio`）。**该示例无 AAMI 基准比对**。
 
-### 3.2 公开真实格式夹具与运行级溯源（Provenance）
+### 3.2 公开真实格式夹具与运行溯源
 
 - **公开测试夹具**：`tests/fixtures/eeg/` 收录源于 **PhysioNet EEGMMIDB 1.0.0**（`S001R04`，**ODC-By 1.0**）的未修改 EDF 及派生的标准 EDF、BDF、BIDS 与 `.events.json` 侧车文件（逐文件 SHA-256 见 [`tests/fixtures/eeg/ATTRIBUTION.md`](../tests/fixtures/eeg/ATTRIBUTION.md) 与 [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md)）。其用途是核验 EDF/BDF/BIDS 读取器对真实通道名称、采样率及 `T0`/`T1`/`T2` 事件的解析准确性，而非作为群体临床验证集。
 - **确定性运行溯源**：`biosig/provenance.py` 对输入信号、侧车标注与 `Signal.events` 做流式与规范化 SHA-256 摘要，并固定 `ruleset_version + ruleset_hash` 与 `AnalysisRequest.seed`。同一代码、依赖、规则、种子、输入与标注重复运行会产出相同的 `provenance_sha256`（见 [`docs/09-provenance-and-release.md`](09-provenance-and-release.md)）。
@@ -96,6 +96,6 @@ GitHub Actions 在 Windows 和 Linux 上分别使用 Python 3.11 和 3.13。详�
 4. **参考级算法实现边界**：
    - ICA 去伪迹采用 `FastICA`；
    - 默认深度学习基线为 `scikit-learn` MLP（64×32）与纯 `numpy` 1D CNN（未捆绑 `torch`/`braindecode` 权重）；
-   - 因果分析提供双变量 Granger/转移熵及 PCMCI/DYNOTEARS-lite 参考实现，结果仅反映统计时间先后或条件依赖假设，**不可解释为真实物理因果**；
-   - WFDB `.atr` 标注目前为 best-effort 解析。
+   - 因果分析提供双变量格兰杰/转移熵及 PCMCI/DYNOTEARS-lite 参考实现，结果仅反映统计时间先后或条件依赖假设，**不可解释为真实物理因果**；
+   - WFDB `.atr` 标注目前采用兼容性解析。
 5. **真实临床部署前提**：若面向真实设备或临床研究队列使用，仍需独立补充设备特异性伪迹模型、多中心设备间校准、外部独立样本验证（如基于真实外部数据集运行评估）以及相应的伦理审查与监管审批。

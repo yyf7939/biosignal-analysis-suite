@@ -1,4 +1,4 @@
-# 第三方数据、资源与依赖声明（Third-Party Notices）
+# 第三方数据、资源与依赖声明
 
 独立统计包 `packages/bsstats` 单独声明 NumPy、SciPy、pandas、openpyxl，绘图选配 Matplotlib，模型选配 statsmodels、lifelines、semopy 和 scikit-learn。此处仅声明依赖，没有随本次开发复制或分发这些第三方程序。具体版本约束见 [pyproject.toml](packages/bsstats/pyproject.toml)。构建离线分发包时需要逐个核对目标版本的许可、传递依赖和随附声明。
 
@@ -12,7 +12,7 @@
 
 ## 1. 公开测试夹具：PhysioNet EEGMMIDB 1.0.0（ODC-By 1.0）
 
-仓库中 `tests/fixtures/eeg/` 目录是唯一经审定纳入版本跟踪的真实生理信号公开夹具，用于验证标准 EDF、BDF 与 BIDS 读取器对真实通道命名、采样率及 `T0`/`T1`/`T2` 事件标注的解析与运行级溯源（provenance）确定性。
+仓库中 `tests/fixtures/eeg/` 目录是唯一经审定纳入版本跟踪的真实生理信号公开夹具，用于验证标准 EDF、BDF 与 BIDS 读取器对真实通道命名、采样率及 `T0`/`T1`/`T2` 事件标注的解析与运行级溯源确定性。
 
 - **数据源名称**：PhysioNet EEG Motor Movement/Imagery Dataset（EEGMMIDB）v1.0.0
 - **使用记录**：S001R04（64 通道运动想象公开记录，已完成去标识）
@@ -46,7 +46,7 @@
 
 ## 3. 声明的第三方 Python 依赖（外部安装）
 
-本项目构建的源码包与 wheel 仅包含自研 `biosig` 代码、内置规则/Schema 资源与报告静态样式资源，**未在发布包中捆绑第三方 Python 软件包二进制代码**。用户按 [`pyproject.toml`](pyproject.toml) 安装时，各第三方库由用户环境中的包管理器从上游获取，并受各自上游开源许可协议约束：
+本项目构建的源码包与 wheel 安装包仅包含自研 `biosig` 代码、内置规则/结构校验资源与报告静态样式资源，**未在发布包中捆绑第三方 Python 软件包二进制代码**。用户按 [`pyproject.toml`](pyproject.toml) 安装时，各第三方库由用户环境中的包管理器从上游获取，并受各自上游开源许可协议约束：
 
 ### 3.1 核心运行依赖（`[project.dependencies]`）
 
@@ -61,7 +61,7 @@
 ### 3.2 可选扩展依赖（`[project.optional-dependencies]`）
 
 - `excel`：`openpyxl >= 3.1`（用于 `.xlsx` 工作簿读取）
-- `dev`：`jsonschema >= 4.0`（用于 Schema 契约校验）
+- `dev`：`jsonschema >= 4.0`（用于数据结构约束校验）
 - `mne`：`mne >= 1.6`（可选 MNE 适配器）
 - `deep`：`torch >= 2.2`、`braindecode >= 0.8`（可选深度学习适配器）
 - 预览缩略图生成（运行 `examples/three_modality_examples.py preview` 时调用 `PIL.Image`）：需安装 Pillow。

@@ -25,7 +25,7 @@ BioSignal 把本地的脑电、肌电、心电和连续波近红外记录处理�
 | :---: | :---: |
 | [![八通道脑电功率谱密度](docs/figures/eeg-psd.png)](docs/figures/eeg-psd.png) | [![事件锁定后的八通道差异波](docs/figures/eeg-erp.png)](docs/figures/eeg-erp.png) |
 
-差异波按符号 2 的 299 个试次均值减去符号 1 的 297 个试次均值计算。符号编号代表屏幕上的刺激，不能据此区分目标与非目标试次。[查看数据转换、质控发现和独立复算](docs/10-eeg-methods.md#实测与复算)
+差异波按符号 2 的 299 个试次均值减去符号 1 的 297 个试次均值计算。[查看数据转换、质控发现和独立复算](docs/10-eeg-methods.md#实测与复算)
 
 ## 安装
 
